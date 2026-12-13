@@ -1,0 +1,51 @@
+# Generate My Town
+
+Carte du monde → zone → ville 3D visitable, pilotée par Claude Desktop (MCP). macOS. Aucun LLM embarqué.
+
+## Lancer
+```sh
+cargo run --release -p gmt-app      # ou scripts/bundle.sh
+```
+1. Rechercher un lieu, « Sélectionner une zone » (≤ 1,5 km²), « Générer la ville en 3D ».
+2. « ▶ Visiter » : ZQSD/WASD, flèches, souris (clic glissé), Maj, Espace, C (vue), E (porte).
+
+## Connecter Claude Desktop
+1. `cargo build --release`
+2. Claude Desktop → Réglages → Développeur → Modifier la config (`~/Library/Application Support/Claude/claude_desktop_config.json`) :
+```json
+{
+  "mcpServers": {
+    "generate-my-town": {
+      "command": "/CHEMIN/ABSOLU/generate-my-town/target/release/gmt-mcp"
+    }
+  }
+}
+```
+(l'app affiche le bon chemin : bouton « Connexion Claude MCP », « Copier »)
+
+3. Relancer Claude Desktop, garder l'app ouverte.
+4. Demander : « Ouvre mon projet ma-ville et rends les lieux importants réalistes. »
+
+Outils : `get_project_state`, `select_area`, `list_data_sources`, `generate_layer`, `get_scene_summary`,
+`list_points_of_interest`, `get_streetview_images`, `update_building`, `place_prop`, `generate_interior`,
+`run_blender_script`, `capture_screenshot`, `teleport_player`, `set_time_of_day`.
+
+## Configuration : `~/GenerateMyTown/config.toml` (créé au premier lancement)
+```toml
+google_api_key = "…"     # Street View Static API (optionnel)
+mapillary_token = "…"    # repli ouvert (optionnel)
+blender_path = "/Applications/Blender.app/Contents/MacOS/Blender"  # auto-détecté
+max_area_km2 = 1.5
+lidar_download = false   # nuages USGS (US)
+```
+
+## Données
+OSM (Overpass) · IGN RGE ALTI + hauteurs LiDAR HD (France) · Copernicus DEM (ailleurs) ·
+LAS/LAZ déposés dans `<projet>/sources/lidar/`. Hors ligne une fois la zone téléchargée, sauf images de rue.
+Licences : [LICENSES-DATA.md](LICENSES-DATA.md).
+
+## Limites
+- macOS seulement (socket unix, `sandbox-exec`).
+- Overture Maps et extraits PBF non pris en charge.
+- Nuages IGN LiDAR HD non téléchargés automatiquement (le raster de hauteurs l'est) ; LAS en pieds (State Plane) non géré.
+- Toits à pans seulement sur les emprises à peu près rectangulaires, sinon plats.

@@ -1,0 +1,3 @@
+character.glb — « RobotExpressive » de Tomás Laulhé (Quaternius), CC0 1.0.
+Modifications : Don McCurdy (three.js/examples/models/gltf/RobotExpressive),
+puis poids de skinning des mains renormalisés (somme = 1) pour Bevy.

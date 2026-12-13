@@ -1,0 +1,7 @@
+target/
+config.toml
+*.key
+.env
+.DS_Store
+*.blend1
+dist/

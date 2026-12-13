@@ -1,0 +1,194 @@
+//! Un projet = un dossier `~/GenerateMyTown/<nom>/`.
+
+use crate::buildings::BuildingOverride;
+use crate::geo::BBox;
+use crate::interior::InteriorPlan;
+use crate::layers::Prop;
+use anyhow::Context;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Meta {
+    pub name: String,
+    pub bbox: BBox,
+}
+
+#[derive(Debug, Clone)]
+pub struct Project {
+    pub dir: PathBuf,
+    pub meta: Meta,
+}
+
+/// Nom de dossier sûr : pas de séparateur ni de chemin relatif.
+pub fn slug(name: &str) -> String {
+    let s: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    if s.chars().all(|c| c == '_') {
+        "zone".into()
+    } else {
+        s
+    }
+}
+
+pub fn read_json<T: DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+    let data = std::fs::read(path).with_context(|| format!("lecture {}", path.display()))?;
+    serde_json::from_slice(&data).with_context(|| format!("JSON invalide : {}", path.display()))
+}
+
+/// Écriture atomique (fichier temporaire puis renommage).
+pub fn write_atomic(path: &Path, data: &[u8]) -> anyhow::Result<()> {
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
+    write_atomic(path, &serde_json::to_vec_pretty(value)?)
+}
+
+impl Project {
+    pub fn create(root: &Path, name: &str, bbox: BBox) -> anyhow::Result<Project> {
+        let name = slug(name);
+        let dir = root.join(&name);
+        if let Ok(old) = Self::open(&dir) {
+            anyhow::ensure!(
+                old.meta.bbox == bbox,
+                "le projet « {name} » existe déjà avec une autre zone : choisir un autre nom"
+            );
+            return Ok(old);
+        }
+        let project = Project {
+            dir,
+            meta: Meta { name, bbox },
+        };
+        write_json(&project.dir.join("project.json"), &project.meta)?;
+        Ok(project)
+    }
+
+    pub fn open(dir: &Path) -> anyhow::Result<Project> {
+        Ok(Project {
+            dir: dir.to_owned(),
+            meta: read_json(&dir.join("project.json"))?,
+        })
+    }
+
+    pub fn list(root: &Path) -> Vec<Project> {
+        let mut v: Vec<Project> = std::fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| Self::open(&e.path()).ok())
+            .collect();
+        v.sort_by(|a, b| a.meta.name.cmp(&b.meta.name));
+        v
+    }
+
+    pub fn path(&self, rel: &str) -> PathBuf {
+        self.dir.join(rel)
+    }
+
+    fn read_or_default<T: DeserializeOwned + Default>(&self, rel: &str) -> anyhow::Result<T> {
+        let p = self.path(rel);
+        if p.exists() {
+            read_json(&p)
+        } else {
+            Ok(T::default())
+        }
+    }
+
+    pub fn overrides(&self) -> anyhow::Result<BTreeMap<String, BuildingOverride>> {
+        self.read_or_default("overrides.json")
+    }
+
+    pub fn set_override(&self, id: &str, o: BuildingOverride) -> anyhow::Result<BuildingOverride> {
+        let mut all = self.overrides()?;
+        let entry = all.entry(id.to_owned()).or_default();
+        entry.merge(o);
+        let merged = entry.clone();
+        write_json(&self.path("overrides.json"), &all)?;
+        Ok(merged)
+    }
+
+    pub fn props(&self) -> anyhow::Result<Vec<Prop>> {
+        self.read_or_default("props.json")
+    }
+
+    pub fn add_prop(&self, p: Prop) -> anyhow::Result<usize> {
+        let mut all = self.props()?;
+        anyhow::ensure!(all.len() < 2000, "limite de 2000 props atteinte");
+        all.push(p);
+        write_json(&self.path("props.json"), &all)?;
+        Ok(all.len())
+    }
+
+    fn interior_path(&self, poi_id: &str) -> PathBuf {
+        self.path(&format!("interiors/{}.json", slug(poi_id)))
+    }
+
+    pub fn interior(&self, poi_id: &str) -> Option<InteriorPlan> {
+        read_json(&self.interior_path(poi_id)).ok()
+    }
+
+    pub fn save_interior(&self, poi_id: &str, plan: &InteriorPlan) -> anyhow::Result<()> {
+        write_json(&self.interior_path(poi_id), plan)
+    }
+
+    /// Journal des décisions (une ligne JSON par action).
+    pub fn journal(&self, action: &str, detail: serde_json::Value) -> anyhow::Result<()> {
+        use std::io::Write;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
+        let line = serde_json::json!({ "ts": ts, "action": action, "detail": detail });
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path("journal.jsonl"))?;
+        writeln!(f, "{line}")?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slug_blocks_traversal() {
+        assert_eq!(slug("../../etc"), "______etc");
+        assert_eq!(slug("  "), "zone");
+        assert_eq!(slug("Vitré centre"), "Vitré_centre");
+    }
+
+    #[test]
+    fn create_refuses_to_overwrite_other_area() {
+        let root = std::env::temp_dir().join(format!("gmt-proj-{}", std::process::id()));
+        let b = BBox {
+            south: 48.0,
+            west: 1.0,
+            north: 48.01,
+            east: 1.01,
+        };
+        Project::create(&root, "a", b).unwrap();
+        assert!(Project::create(&root, "a", b).is_ok());
+        assert!(Project::create(&root, "a", BBox { east: 1.02, ..b }).is_err());
+        assert_eq!(Project::list(&root).len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

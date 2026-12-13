@@ -1,0 +1,76 @@
+# Generate My Town
+
+App desktop Rust 100 % locale : carte du monde → sélection d'une zone → ville 3D visitable, pilotée par Claude Desktop via MCP. Aucun LLM embarqué.
+
+## Préférences
+- Arthur, dev web/automatisation. Réponses courtes, checklists, chemins exacts, pas de blabla.
+- Ne pas commit/push sans demande.
+- Mettre ce fichier à jour à chaque étape.
+
+## Commandes
+- Lancer : `cargo run -p gmt-app --release`
+- MCP (lancé par Claude Desktop) : `target/release/gmt-mcp`
+- Tests : `cargo test --workspace`
+- Lint : `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings`
+- Pipeline sans UI : `cargo run -p gmt-core --release --example pipeline -- <projet> <sud> <ouest> <nord> <est>`
+- Bundle macOS : `scripts/bundle.sh`
+
+## Architecture
+| Crate | Rôle |
+|---|---|
+| `crates/gmt-core` | config, projet disque, sources, projection, génération, GLB, protocole IPC |
+| `crates/gmt-app` | Bevy + egui : carte, scène, visite, serveur IPC |
+| `crates/gmt-mcp` | serveur MCP stdio (rmcp), client IPC |
+
+Flux : Claude Desktop ⇄ (stdio) `gmt-mcp` ⇄ (socket unix, JSON 1 ligne) `gmt-app` ⇄ `gmt-core`.
+
+Pipeline : `terrain → buildings → roads → vegetation → furniture → pois`, chaque couche relançable seule.
+
+Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<projet>/{project.json, sources/, chunks/<couche>/*.glb, layers/*.json, overrides.json, props.json, interiors/, journal.jsonl}`.
+
+## Décisions
+- **walkers 0.62** (pas 0.68) : seule ligne compatible avec egui 0.36 de `bevy_egui 0.43`.
+- **avian3d** (pas rapier) : natif ECS, compatible Bevy 0.20, colliders trimesh directs, `MoveAndSlide` pour le personnage.
+- **IPC = socket unix 0600** (pas de TCP) : rien sur le réseau, pas de jeton. Windows non supporté.
+- Meshes à couleurs par sommet, un seul matériau : low-poly et peu de draw calls.
+- Repère local : mètres, x = est, z = sud, y = altitude − altitude min.
+- Images Street View : mémoire uniquement (TTL court), jamais sur disque.
+- Licences : OSM ODbL (attribution dans l'UI), Copernicus DEM, IGN Licence Ouverte 2.0, personnage CC0 (Quaternius).
+- Bâtiments : relief en géométrie (pas de textures). Maillages `base` (collision : murs et pans), `detail` (450 m), `fine` (130 m : croisillons, appuis, linteaux), `glow`. Toits à pans par décalage de l'emprise (L, U…), plats si hangar, > 18 m, > 900 m², cour intérieure ou décalage impossible. Rez-de-chaussée calé sur le sol médian.
+- Captures MCP rendues **hors écran** (JPEG 1280×800) : une fenêtre réduite donnait une image noire. L'UI n'y figure pas, les enseignes sont listées dans `nearby_labels`.
+- Génération : réponse « en cours » après 40 s (les clients MCP abandonnent vers 60 s), suite via `get_project_state`.
+- Assets Blender : `<projet>/blender/{street_lamp,bench,tree}.glb`, sinon `~/GenerateMyTown/assets/`.
+
+## Mesures (M5)
+- Bâtiments détaillés : 0,25 km² = 0,92 M triangles, 1 km² = 2,15 M (chunks 285 Mo). Visite : 60 à 160 images/s selon le lancement (variation non expliquée, indépendante de la taille). 1 km² : environ 2 s de régénération avec les sources en cache (les 48 s d’origine étaient surtout des téléchargements). Matériau `stone` imposé = pas de volets.
+
+## Conventions
+- `gmt-mcp` n'écrit que le protocole sur stdout ; logs sur stderr.
+- Tests sans réseau ni `$HOME` (fixtures dans `crates/gmt-core/tests/fixtures/`, dossiers temporaires, `GMT_HOME`).
+- Clés API : `~/GenerateMyTown/config.toml` uniquement.
+
+## Vérifier visuellement
+Lancer l'app avec `GMT_HOME=<dossier temporaire>`, envoyer une requête JSON par ligne sur `$GMT_HOME/gmt.sock`
+(`{"tool":"capture_screenshot","args":{"overview":true}}`, image en base64). `GMT_DEBUG_SHOT=x.png` capture l'UI à 8 s et journalise les images/s.
+Test du bac à sable (Blender requis) : `cargo test -p gmt-core sandbox -- --ignored`.
+
+## Pièges connus
+- `sandbox-exec` : un refus `file-read-data` l'emporte sur `allow file-read*` ; réautoriser `file-read-data` explicitement. Le test `sandbox` (ignoré par défaut) le vérifie : le relancer après toute retouche.
+- `character.glb` : poids de skinning renormalisés (l'original casse les mains dans Bevy).
+- Glyphes absents de la police egui : éviter « ← → ▭ ».
+- `walkers` doit rester sur la même version d'egui que `bevy_egui`.
+
+## Étapes
+- [x] 0. Plan + CLAUDE.md + workspace qui compile
+- [x] 1. Fenêtre + thème + carte + sélection (glisser-déposer du rectangle et recherche de lieu non testés à la main)
+- [x] 2. Ingestion OSM + élévation + LiDAR (MNH IGN réel ; LAZ testé sur fichier synthétique ; USGS non testé)
+- [x] 3. Génération 3D extérieure
+- [x] 4. Mode visite (collisions testées ; clavier/souris non testés à la main)
+- [x] 5. MCP + panneau de connexion (testé avec client factice, pas encore avec Claude Desktop)
+- [x] 6. Boucle de réalisme (Street View / Mapillary non testés : aucune clé)
+- [x] 7. Intérieurs
+- [x] 8. Blender
+- [x] 9. LOD, polish, packaging (`scripts/bundle.sh`)
+
+## Reste possible
+Overture, extraits PBF, Windows/Linux, signature du .app, toits complexes, façades/personnage générés par Blender.

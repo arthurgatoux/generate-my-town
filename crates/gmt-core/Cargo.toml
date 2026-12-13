@@ -1,0 +1,19 @@
+[package]
+name = "gmt-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+anyhow.workspace = true
+ureq = "3"
+toml = "1.2.3"
+dirs = "7.0.0"
+earcutr = "0.5.0"
+las = { version = "0.11.2", features = ["laz"] }
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+tiff = "0.11.3"
+base64 = "0.23.1"

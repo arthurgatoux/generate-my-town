@@ -1,0 +1,14 @@
+[package]
+name = "gmt-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gmt-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+anyhow.workspace = true
+rmcp = { version = "3.13", features = ["transport-io"] }
+tokio = { version = "1.54.2", features = ["rt", "macros"] }
