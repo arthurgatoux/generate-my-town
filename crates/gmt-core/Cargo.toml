@@ -17,3 +17,5 @@ las = { version = "0.11.2", features = ["laz"] }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
 tiff = "0.11.3"
 base64 = "0.23.1"
+parley = "0.11"
+swash = "0.2"

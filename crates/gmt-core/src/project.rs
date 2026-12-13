@@ -5,6 +5,7 @@ use crate::geo::BBox;
 use crate::interior::InteriorPlan;
 use crate::landmark::Landmark;
 use crate::layers::Prop;
+use crate::style::{Preset, StylePack};
 use anyhow::Context;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
@@ -158,6 +159,21 @@ impl Project {
             all.insert(id.to_owned(), model.clone());
         }
         write_json(&self.path("landmarks.json"), &all)
+    }
+
+    /// Architecture de la zone : celle choisie, sinon d'après les coordonnées.
+    pub fn style(&self) -> anyhow::Result<StylePack> {
+        let p = self.path("style.json");
+        if p.exists() {
+            read_json(&p)
+        } else {
+            let (lat, lon) = self.meta.bbox.center();
+            Ok(Preset::at(lat, lon).pack())
+        }
+    }
+
+    pub fn set_style(&self, style: &StylePack) -> anyhow::Result<()> {
+        write_json(&self.path("style.json"), style)
     }
 
     fn interior_path(&self, poi_id: &str) -> PathBuf {

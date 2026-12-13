@@ -42,6 +42,8 @@ Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<p
 - Monuments sans volumes OSM : Claude envoie des volumes (`model_landmark`, `landmark.rs`), rendus par `parts.rs`, stockés dans `landmarks.json`. Priorité : modèle de Claude > `building:part` > bloc générique.
 - Automatisation : après une génération lancée **depuis l'UI**, `autopilot.rs` lance `claude -p` (sonnet, `--tools ""`, MCP de l'app seulement, outils listés). Témoin `claude_off` = case décochée. Jamais déclenché par un appel MCP (pas de boucle).
 - `capture_screenshot building_id` cadre du sol au sommet ; `keep_existing` ajoute au rendu automatique (la statue de la Liberté n'a que son piédestal dans OSM).
+- Architecture : `style.rs` (StylePack par région, par coordonnées, hors ligne) ; `style.json` le remplace. Priorité : `update_building` > tags OSM > style de zone.
+- Enseignes (`signs.rs`) : texte composé par `parley` avec les polices système, rastérisé en rectangles (`fine`). Noms réels des commerces et rues (OSM) ; affiches par pays ou `StylePack.words`.
 - Captures MCP rendues **hors écran** (JPEG 1280×800) : une fenêtre réduite donnait une image noire. L'UI n'y figure pas, les enseignes sont listées dans `nearby_labels`.
 - Génération : réponse « en cours » après 40 s (les clients MCP abandonnent vers 60 s), suite via `get_project_state`.
 - Assets Blender : `<projet>/blender/{street_lamp,bench,tree}.glb`, sinon `~/GenerateMyTown/assets/`.

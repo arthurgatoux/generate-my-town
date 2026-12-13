@@ -158,6 +158,7 @@ impl Tools<'_> {
             "screen": if self.session.screen == Screen::Visit { "visit" } else { "map" },
             "time_of_day": self.session.time,
             "player": player,
+            "architecture": self.session.project.as_ref().and_then(|p| p.style().ok()).map(|s| s.name),
         })
     }
 
@@ -352,6 +353,26 @@ impl Tools<'_> {
                 self.project()?,
                 &b.id,
             )?)),
+            Request::SetArchitectureStyle(a) => {
+                let style = match (&a.preset, &a.custom) {
+                    (Some(preset), None) => preset.pack(),
+                    (None, Some(custom)) => custom.clone(),
+                    _ => anyhow::bail!("donner preset ou custom, pas les deux"),
+                };
+                style.validate()?;
+                anyhow::ensure!(
+                    self.session.job.is_none(),
+                    "génération en cours, réessayer ensuite"
+                );
+                let project = self.project()?;
+                project.set_style(&style)?;
+                project.journal("set_architecture_style", json!(a))?;
+                self.session.generate(
+                    vec![Layer::Buildings, Layer::Pois],
+                    false,
+                    Some(reply.clone()),
+                );
+            }
             Request::ModelLandmark(m) => {
                 m.model.validate()?;
                 anyhow::ensure!(

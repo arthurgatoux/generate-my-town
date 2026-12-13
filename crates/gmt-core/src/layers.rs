@@ -643,7 +643,8 @@ pub fn doors(pois: &[Poi], chunks: &mut Chunks) {
             .boxed(at(0.02, 0.0), [1.5, 2.5, 0.1], rot, rgb(0xefe6d2));
         c.base
             .boxed(at(0.06, 0.0), [1.2, 2.3, 0.1], rot, rgb(0x6e3f2e));
-        if p.importance >= 2 {
+        // Pas de panneau vide au-dessus d'un lieu sans nom.
+        if p.importance >= 2 && (p.sign.is_some() || crate::signs::named(p)) {
             let color = rgb(if p.importance == 3 {
                 0x2f4a78
             } else {

@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 const SERVER: &str = "generate-my-town";
 /// Rien qui change de projet, déplace le joueur ou exécute un script.
-const TOOLS: [&str; 7] = [
+const TOOLS: [&str; 8] = [
+    "set_architecture_style",
     "get_project_state",
     "list_landmarks",
     "list_points_of_interest",
@@ -40,6 +41,8 @@ fn prompt(project: &str) -> String {
         "La ville 3D du projet « {project} » vient d'être générée et elle est ouverte dans l'application \
 Generate My Town. Ta mission : modéliser en low poly ses monuments. \
 Personne ne peut te répondre : ne demande jamais d'autorisation ni de confirmation, décide et agis. \
+0) get_project_state donne l'architecture choisie automatiquement ; si elle ne ressemble pas à ce lieu \
+précis, corrige-la avec set_architecture_style (preset, ou custom pour ce pays ou cette région ; custom.words = mots des affiches dans la langue locale). \
 1) Appelle list_landmarks. \
 2) Choisis au plus 5 bâtiments réellement emblématiques (château, église, cathédrale, mairie, gare, statue, \
 tour, monument célèbre). Ignore ceux avec modeled=true et les simples maisons ou commerces. \

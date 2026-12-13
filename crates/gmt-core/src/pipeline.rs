@@ -10,6 +10,7 @@ use crate::mesh::{Mesh, point_in_polygon};
 use crate::osm::{self, OsmData, Poly};
 use crate::parts;
 use crate::project::{Project, read_json, write_atomic, write_json};
+use crate::signs;
 use crate::{glb, lidar};
 use anyhow::Context;
 use serde_json::{Value, json};
@@ -255,6 +256,15 @@ fn build_layer(
         Layer::Buildings => {
             let measured = measured_heights(p, cfg, ctx, refresh, progress);
             let overrides = p.overrides()?;
+            let mut look = p.style()?;
+            if look.words.is_empty() {
+                let (lat, lon) = p.meta.bbox.center();
+                look.words = signs::lang(lat, lon)
+                    .words
+                    .iter()
+                    .map(|w| w.to_string())
+                    .collect();
+            }
             let models = p.landmarks()?;
             let hidden: std::collections::HashSet<&str> = models
                 .values()
@@ -292,6 +302,7 @@ fn build_layer(
                     let target = if replaced { &mut unused } else { &mut *c };
                     let mut info = buildings::build(
                         b,
+                        &look,
                         over,
                         measured.get(&b.id).copied().filter(|_| {
                             let c = crate::mesh::centroid(&b.outer);
@@ -381,6 +392,14 @@ fn build_layer(
                 .cloned()
                 .collect();
             layers::doors(&doors, &mut chunks);
+            signs::shops(&doors, &mut chunks);
+            let (lat, lon) = p.meta.bbox.center();
+            let lang = signs::lang(lat, lon);
+            let mut words = p.style()?.words;
+            if words.is_empty() {
+                words = lang.words.iter().map(|w| w.to_string()).collect();
+            }
+            signs::streets(&ctx.osm, &ctx.terrain, ctx.half, &lang, &words, &mut chunks);
             write_json(&p.path("layers/pois_list.json"), &pois)?;
             json!({ "pois": pois.len() })
         }

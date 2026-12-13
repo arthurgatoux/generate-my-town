@@ -15,6 +15,8 @@ pub mod osm;
 pub mod parts;
 pub mod pipeline;
 pub mod project;
+pub mod signs;
+pub mod style;
 
 /// User-Agent générique : aucune donnée personnelle envoyée aux services.
 pub const USER_AGENT: &str = concat!("generate-my-town/", env!("CARGO_PKG_VERSION"));

@@ -281,6 +281,9 @@ fn map_screen(
                     let name = p.meta.name.clone();
                     let ready = !gmt_core::pipeline::generated_layers(p).is_empty();
                     ui.label(format!("Projet ouvert : {name}"));
+                    if let Ok(style) = p.style() {
+                        ui.weak(format!("Architecture : {}", style.name));
+                    }
                     if ui
                         .add_enabled(ready, egui::Button::new("▶ Visiter"))
                         .clicked()

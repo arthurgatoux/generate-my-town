@@ -29,7 +29,11 @@ cargo run --release -p gmt-app      # ou scripts/bundle.sh
 Outils : `get_project_state`, `select_area`, `list_data_sources`, `generate_layer`, `get_scene_summary`,
 `list_points_of_interest`, `get_streetview_images`, `update_building`, `place_prop`, `generate_interior`,
 `run_blender_script`, `capture_screenshot`, `teleport_player`, `set_time_of_day`,
-`list_landmarks`, `get_building`, `model_landmark`.
+`list_landmarks`, `get_building`, `model_landmark`, `set_architecture_style`.
+
+**Architecture** : choisie d'après les coordonnées (Paris, ouest et sud de la France, Japon, Royaume-Uni,
+Amérique du Nord, Méditerranée, terres arides, Europe du Nord, sinon générique). Claude peut en écrire
+une autre, enregistrée dans `<projet>/style.json`.
 
 **Monuments** : demander à Claude « Ouvre le projet <nom> et modélise ses monuments en low poly ».
 Depuis l'app, la case « Monuments modélisés par Claude après génération » le fait automatiquement :

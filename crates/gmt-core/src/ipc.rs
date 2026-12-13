@@ -5,6 +5,7 @@ use crate::geo::BBox;
 use crate::interior::InteriorPlan;
 use crate::landmark::Landmark;
 use crate::layers::Prop;
+use crate::style::{Preset, StylePack};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -82,6 +83,16 @@ pub struct ModelLandmark {
     pub id: String,
     pub model: Landmark,
     /// Justification, écrite dans le journal du projet.
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchitectureStyle {
+    /// Un style prêt à l'emploi…
+    pub preset: Option<Preset>,
+    /// …ou un style écrit pour ce lieu (les champs absents gardent le style générique).
+    pub custom: Option<StylePack>,
     pub reason: Option<String>,
 }
 
@@ -173,6 +184,7 @@ requests! {
     ListLandmarks(NoArgs) = "list_landmarks", "Bâtiments emblématiques de la zone (châteaux, églises, mairies, musées, tours), les plus importants d'abord. height = point le plus haut actuellement dessiné : le comparer à la hauteur réelle du monument.";
     GetBuilding(BuildingId) = "get_building", "Emprise d'un bâtiment en mètres [est, nord] depuis son centre, tags, lieux et voisins. À lire avant model_landmark.";
     ModelLandmark(ModelLandmark) = "model_landmark", "Remplace un bâtiment par un modèle low poly fait de volumes (tours, nefs, toits, dômes, flèches). S'appuyer sur la connaissance du monument réel et sur l'emprise, keep_existing=true pour ajouter ce qui manque (statue, flèche) sans effacer l'existant. Vérifier avec capture_screenshot building_id et corriger.";
+    SetArchitectureStyle(ArchitectureStyle) = "set_architecture_style", "Change l'architecture de toute la zone (murs, toits, fenêtres, balcons, mots des affiches) puis régénère. get_project_state.architecture donne le style actuel.";
     GetStreetviewImages(StreetviewImages) = "get_streetview_images", "Photos de rue d'un POI ou d'un point, à regarder avant de corriger un bâtiment.";
     UpdateBuilding(UpdateBuilding) = "update_building", "Corrige hauteur, toit, matériau, couleurs ou enseigne d'un bâtiment, puis régénère les couches concernées.";
     PlaceProp(PlaceProp) = "place_prop", "Ajoute un objet urbain (lampadaire, banc, fontaine, arbre…).";
@@ -274,7 +286,7 @@ mod tests {
     #[test]
     fn strict_schemas_for_all_tools() {
         let t = tools();
-        assert_eq!(t.len(), 17);
+        assert_eq!(t.len(), 18);
         for (name, _, schema) in &t {
             assert_eq!(schema["type"], "object", "{name}");
             assert_eq!(schema["additionalProperties"], false, "{name}");

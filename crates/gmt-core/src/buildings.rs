@@ -2,6 +2,7 @@
 
 use crate::mesh::*;
 use crate::osm::{P2, Poly};
+use crate::style::{Balconies, RoofStyle, StylePack};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,8 @@ pub enum Roof {
     Gabled,
     Hipped,
     Pyramidal,
+    /// Brisis raide surmonté d'un terrasson (toits de Paris).
+    Mansard,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -107,10 +110,6 @@ fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100000001b3)
     })
-}
-
-fn pick(seed: u64, list: &[u32]) -> Color {
-    rgb(list[(seed % list.len() as u64) as usize])
 }
 
 fn osm_height(p: &Poly, lidar: Option<f32>) -> (f32, &'static str) {
@@ -221,6 +220,7 @@ pub struct Out<'a> {
 /// Génère un bâtiment ; `ground` donne l'altitude du terrain.
 pub fn build(
     p: &Poly,
+    look: &StylePack,
     over: Option<&BuildingOverride>,
     lidar: Option<f32>,
     ground: impl Fn(P2) -> f32,
@@ -247,39 +247,68 @@ pub fn build(
         kind.as_str(),
         "industrial" | "warehouse" | "retail" | "supermarket" | "garages" | "roof"
     );
+    let temple = p
+        .tags
+        .get("religion")
+        .is_some_and(|r| r == "buddhist" || r == "shinto");
+    // Les petits immeubles d'une zone haussmannienne restent des faubourgs sans balcons.
+    let haussmann = look.roof == RoofStyle::Mansard && (13.0..=look.flat_above).contains(&height);
+    let max_area = if haussmann { 3000.0 } else { 900.0 };
     let mut roof = over.and_then(|o| o.roof).unwrap_or_else(|| {
         match p.tags.get("roof:shape").map(String::as_str) {
             Some("flat") => Roof::Flat,
             Some("gabled") => Roof::Gabled,
             Some("hipped") => Roof::Hipped,
             Some("pyramidal") => Roof::Pyramidal,
+            Some("mansard") => Roof::Mansard,
             _ if church => Roof::Gabled,
-            _ if hangar || height > 18.0 || area > 900.0 => Roof::Flat,
-            _ if seed.is_multiple_of(3) => Roof::Hipped,
-            _ => Roof::Gabled,
+            _ if temple => Roof::Hipped,
+            _ if hangar || height > look.flat_above || area > max_area => Roof::Flat,
+            _ => match look.roof {
+                RoofStyle::Flat => Roof::Flat,
+                RoofStyle::Hipped => Roof::Hipped,
+                RoofStyle::Mansard if haussmann => Roof::Mansard,
+                _ if seed.is_multiple_of(3) => Roof::Hipped,
+                _ => Roof::Gabled,
+            },
         }
     });
     let ring = simplify(&p.outer);
-    // Demi-largeur admissible des pans, réduite tant que le contour intérieur se replie.
-    let mut slope = None;
-    if matches!(roof, Roof::Gabled | Roof::Hipped) && p.holes.is_empty() {
+    // Pans de l'emprise et des cours, réduits tant que le contour se replie.
+    let mut slopes: Vec<(Vec<P2>, Slope, bool)> = vec![];
+    if matches!(roof, Roof::Gabled | Roof::Hipped | Roof::Mansard) {
         let around: f32 = (0..ring.len())
             .map(|i| dist(ring[i], ring[(i + 1) % ring.len()]))
             .sum();
-        let mut d = (1.9 * signed_area(&ring).abs() / around.max(1.0)).min(4.5);
-        if roof == Roof::Gabled && ring.len() == 4 {
-            slope = Some(gable(&ring));
+        let widest = if roof == Roof::Mansard { 1.3 } else { 4.5 };
+        let mut d = (1.9 * signed_area(&ring).abs() / around.max(1.0)).min(widest);
+        if roof == Roof::Gabled && ring.len() == 4 && p.holes.is_empty() {
+            slopes.push((ring.clone(), gable(&ring), false));
         }
-        while slope.is_none() && d >= 0.5 {
-            slope = offset(&ring, -d).map(|top| Slope {
-                top,
-                run: d,
-                gable: false,
-            });
+        // Les cours intérieures ne reçoivent des pans que pour les toits à la Mansart.
+        while slopes.is_empty() && d >= 0.5 && (p.holes.is_empty() || roof == Roof::Mansard) {
+            let inner = offset(&ring, -d);
+            let courts: Option<Vec<_>> = p
+                .holes
+                .iter()
+                .map(|h| {
+                    let h = simplify(h);
+                    offset(&h, d).map(|top| (h, top))
+                })
+                .collect();
+            if let (Some(top), Some(courts)) = (inner, courts) {
+                let slope = |top| Slope {
+                    top,
+                    run: d,
+                    gable: false,
+                };
+                slopes.push((ring.clone(), slope(top), false));
+                slopes.extend(courts.into_iter().map(|(h, top)| (h, slope(top), true)));
+            }
             d *= 0.7;
         }
     }
-    if matches!(roof, Roof::Gabled | Roof::Hipped) && slope.is_none() {
+    if matches!(roof, Roof::Gabled | Roof::Hipped | Roof::Mansard) && slopes.is_empty() {
         roof = Roof::Flat;
     }
     if roof == Roof::Pyramidal && (!is_convex(&p.outer) || !p.holes.is_empty()) {
@@ -295,13 +324,10 @@ pub fn build(
         .unwrap_or_else(|| {
             if church {
                 rgb(Material::Stone.color())
+            } else if temple {
+                rgb(0x9c4a34)
             } else {
-                pick(
-                    seed >> 3,
-                    &[
-                        0xe8dcc4, 0xd9c5a0, 0xefe6d2, 0xc9a58a, 0xd6d0c4, 0xb9ae9a, 0xc98f74,
-                    ],
-                )
+                tone(seed >> 3, &look.walls)
             }
         });
     let roof_color = over
@@ -309,13 +335,10 @@ pub fn build(
         .or_else(|| p.tags.get("roof:colour").map(String::as_str))
         .and_then(parse_color)
         .unwrap_or_else(|| {
-            if roof == Roof::Flat {
+            if roof == Roof::Flat && look.roof != RoofStyle::Flat {
                 rgb(0x8d8a85)
             } else {
-                pick(
-                    seed >> 7,
-                    &[0x55606b, 0x4a5259, 0xa65a41, 0x8a4a3a, 0x626a70],
-                )
+                tone(seed >> 7, &look.roofs)
             }
         });
 
@@ -323,15 +346,23 @@ pub fn build(
     ys.sort_by(f32::total_cmp);
     let base_y = ys[0];
     let floor_y = ys[ys.len() / 2];
-    let roof_h = match (roof, &slope) {
-        (Roof::Flat, _) => 0.0,
-        (_, s) => {
-            let h = (box_.half_w * 0.75).clamp(1.0, 5.0).min(height * 0.45);
-            s.as_ref().map_or(h, |s| h.min(s.run * 1.2))
+    let roof_h = match roof {
+        Roof::Flat => 0.0,
+        Roof::Mansard => (height * 0.2).clamp(1.8, 3.2),
+        _ => {
+            let h = (box_.half_w * 0.75 * look.pitch)
+                .clamp(0.8, 7.0)
+                .min(height * 0.45);
+            slopes
+                .first()
+                .map_or(h, |(_, s, _)| h.min(s.run * 1.2 * look.pitch.max(1.0)))
         }
     };
     let wall_top = floor_y + (height - roof_h).max(2.0);
-    let style = Style::new(seed, &kind, church, material, wall, p);
+    let mut style = Style::new(seed, &kind, church, material, wall, p, look);
+    if look.balconies == Balconies::Haussmann && !haussmann {
+        style.balconies = Balconies::None;
+    }
 
     // Murs extérieurs puis cours intérieures.
     let rings = std::iter::once((&p.outer, false)).chain(p.holes.iter().map(|h| (h, true)));
@@ -378,7 +409,28 @@ pub fn build(
             }
             // Édicules techniques sur les grandes terrasses.
             let c = centroid(&p.outer);
-            if area > 150.0 && point_in_polygon(c, &p.outer) {
+            let inside = point_in_polygon(c, &p.outer);
+            if look.water_tanks && inside && area > 120.0 && height > 12.0 && seed.is_multiple_of(4)
+            {
+                let at = [c[0] + 3.0, c[1]];
+                for (dx, dz) in [(-0.8, -0.8), (0.8, -0.8), (0.8, 0.8), (-0.8, 0.8)] {
+                    out.detail.boxed(
+                        [at[0] + dx, wall_top, at[1] + dz],
+                        [0.15, 2.0, 0.15],
+                        0.0,
+                        rgb(0x3a3a3c),
+                    );
+                }
+                out.detail.boxed(
+                    [at[0], wall_top + 2.0, at[1]],
+                    [2.3, 2.4, 2.3],
+                    0.4,
+                    rgb(0x7a5537),
+                );
+                out.detail
+                    .cone([at[0], wall_top + 4.4, at[1]], 1.8, 1.0, 8, rgb(0x4c4f54));
+            }
+            if area > 150.0 && inside {
                 out.detail
                     .boxed([c[0], wall_top, c[1]], [2.4, 1.1, 1.6], 0.3, rgb(0x9aa0a4));
             }
@@ -398,20 +450,33 @@ pub fn build(
                 );
             }
         }
-        Roof::Gabled | Roof::Hipped => {
-            if let Some(sl) = &slope {
+        Roof::Gabled | Roof::Hipped | Roof::Mansard => {
+            let eaves = if temple { 1.4 } else { look.eaves };
+            let roofing = Roofing {
+                wall_top,
+                roof_h,
+                seed,
+                wall,
+                color: roof_color,
+                eaves,
+                mansard: roof == Roof::Mansard,
+                church,
+                chimneys: look.chimneys,
+            };
+            for (ring, slope, court) in &slopes {
                 pitched(
-                    &ring,
-                    sl,
-                    [wall_top, roof_h],
-                    seed,
-                    church,
-                    wall,
-                    roof_color,
-                    out.base,
-                    out.detail,
-                    out.glow,
+                    ring, slope, *court, &roofing, out.base, out.detail, out.glow,
                 );
+            }
+            // Terrasson, percé par les cours.
+            if let Some((_, outer, _)) = slopes.first() {
+                let courts: Vec<Vec<P2>> =
+                    slopes[1..].iter().map(|(_, s, _)| s.top.clone()).collect();
+                for t in triangulate(&outer.top, &courts) {
+                    let v = t.map(|q| [q[0], wall_top + roof_h, q[1]]);
+                    out.base
+                        .tri(v[0], v[1], v[2], [0.0, 1.0, 0.0], shade(roof_color, 0.8));
+                }
             }
         }
     }
@@ -455,6 +520,22 @@ pub fn build(
 
 fn hash_u(v: u64) -> u64 {
     hash(&v.to_string())
+}
+
+/// Couleur dominante (la première) la moitié du temps, variantes sinon.
+fn tone(seed: u64, list: &[String]) -> Color {
+    let i = if seed.is_multiple_of(2) {
+        0
+    } else {
+        (seed / 2) as usize % list.len()
+    };
+    list.get(i).and_then(|c| parse_color(c)).unwrap_or([0.5; 3])
+}
+
+fn tint(list: &[String], seed: u64) -> Color {
+    list.get(seed as usize % list.len().max(1))
+        .and_then(|c| parse_color(c))
+        .unwrap_or([0.5; 3])
 }
 
 fn shade(c: Color, k: f32) -> Color {
@@ -516,6 +597,11 @@ struct Style {
     shutters: Option<Color>,
     trim: Color,
     plinth: Color,
+    window: [f32; 2],
+    balconies: Balconies,
+    fire_escapes: bool,
+    signs: Vec<Color>,
+    words: Vec<String>,
 }
 
 impl Style {
@@ -526,6 +612,7 @@ impl Style {
         material: Option<Material>,
         wall: Color,
         p: &Poly,
+        look: &StylePack,
     ) -> Self {
         let curtain = material == Some(Material::Glass);
         let home = !church
@@ -541,14 +628,28 @@ impl Style {
             curtain,
             blind: matches!(kind, "garage" | "garages" | "shed" | "roof" | "carport"),
             shop: matches!(kind, "retail" | "commercial") || p.tags.contains_key("shop"),
-            shutters: (home && !hash_u(seed >> 11).is_multiple_of(3)).then(|| {
-                pick(
-                    seed >> 13,
-                    &[0x4d6a7d, 0x7a3b32, 0x46624a, 0xd8d3c6, 0x6b5138, 0x8a9aa0],
-                )
-            }),
+            shutters: (home && !look.shutters.is_empty() && !hash_u(seed >> 11).is_multiple_of(3))
+                .then(|| tint(&look.shutters, seed >> 13)),
             trim: shade(wall, 1.25),
             plinth: shade(rgb(Material::Stone.color()), 0.6),
+            window: look.window,
+            balconies: if church {
+                Balconies::None
+            } else {
+                look.balconies
+            },
+            fire_escapes: home && look.fire_escapes,
+            signs: if church {
+                vec![]
+            } else {
+                look.signs.iter().filter_map(|c| parse_color(c)).collect()
+            },
+            words: look
+                .words
+                .iter()
+                .filter(|w| crate::signs::vertical_ok(w))
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -580,6 +681,11 @@ pub(crate) fn plain_facade(
         shutters: None,
         trim: shade(wall, 1.25),
         plinth: shade(wall, 0.7),
+        window: [0.95, 1.5],
+        balconies: Balconies::None,
+        fire_escapes: false,
+        signs: vec![],
+        words: vec![],
     };
     let seed = hash_u(u64::from(a[0].to_bits()) ^ u64::from(a[1].to_bits()));
     facade(
@@ -626,7 +732,7 @@ fn facade(
     } else if st.tall {
         4.5
     } else {
-        2.6
+        st.window[0] + 1.65
     };
     let count = (len / spacing).floor().max(1.0) as usize;
     let step = len / count as f32;
@@ -654,7 +760,7 @@ fn facade(
         } else if st.tall {
             1.2
         } else {
-            0.95
+            st.window[0].min(step - 0.4)
         };
         let (dy, wh) = if st.tall {
             (1.6, ((top - floor_y) * 0.55).max(1.4))
@@ -662,8 +768,14 @@ fn facade(
             (0.5, 2.4)
         } else if storefront {
             (0.55, 1.95)
+        } else if st.balconies == Balconies::None {
+            (0.95, st.window[1].min(storey - 1.2))
         } else {
-            (0.95, 1.5)
+            // Portes-fenêtres quand il y a un balcon.
+            (
+                storey - 0.45 - st.window[1].min(storey - 0.8),
+                st.window[1].min(storey - 0.8),
+            )
         };
         let y = floor_y + level as f32 * storey + dy;
         for i in 0..count {
@@ -724,6 +836,64 @@ fn facade(
                         shade(c, 0.7),
                     );
                 }
+            }
+        }
+    }
+    let balcony = |level: usize| match st.balconies {
+        Balconies::None => false,
+        Balconies::Haussmann => level == 2 || (level + 1 == floors && level > 2),
+        Balconies::Every => level >= 1,
+    };
+    let iron = rgb(0x2b2d30);
+    for level in (1..floors).filter(|&l| balcony(l)) {
+        let y = floor_y + level as f32 * storey + 0.35;
+        let span = [0.2, len - 0.2];
+        f.ledge(detail, span, [y - 0.14, y], 0.65, st.trim);
+        if st.balconies == Balconies::Every {
+            // Garde-corps contrasté : allège sombre et main courante claire.
+            f.rect(detail, span, [y, y + 0.95], 0.65, shade(st.plinth, 0.9));
+            f.rect(detail, span, [y + 0.95, y + 1.05], 0.66, st.trim);
+        } else {
+            f.rect(detail, span, [y + 0.9, y + 0.98], 0.62, iron);
+            for k in 0..((len - 0.4) / 0.3) as usize {
+                let s = 0.25 + k as f32 * 0.3;
+                f.rect(fine, [s, s + 0.05], [y, y + 0.9], 0.62, iron);
+            }
+        }
+    }
+    // Escalier de secours sur une façade sur trois.
+    if st.fire_escapes && floors > 2 && len > 5.0 && hash_u(seed >> 2).is_multiple_of(3) {
+        let (s0, s1) = (len / 2.0 - 1.3, len / 2.0 + 1.3);
+        for level in 1..floors {
+            let y = floor_y + level as f32 * storey + 0.3;
+            f.ledge(detail, [s0, s1], [y - 0.08, y], 0.9, iron);
+            f.rect(detail, [s0, s1], [y + 0.85, y + 0.92], 0.9, iron);
+            if level + 1 < floors {
+                detail.quad(
+                    [
+                        f.at(s0 + 0.2, y, 0.6),
+                        f.at(s0 + 0.55, y, 0.6),
+                        f.at(s1 - 0.2, y + storey, 0.6),
+                        f.at(s1 - 0.55, y + storey, 0.6),
+                    ],
+                    [f.n[0], 0.0, f.n[1]],
+                    iron,
+                );
+            }
+        }
+    }
+    // Enseigne verticale lumineuse, écrite de haut en bas.
+    if !st.signs.is_empty() && floors > 1 && len > 3.0 && hash_u(seed >> 4).is_multiple_of(3) {
+        let color = st.signs[hash_u(seed >> 6) as usize % st.signs.len()];
+        let (x, bottom, ceiling) = (len - 0.55, floor_y + 2.8, top - 0.4);
+        f.rect(glow, [x - 0.3, x + 0.3], [bottom, ceiling], 0.75, color);
+        if !st.words.is_empty() {
+            let word = &st.words[hash_u(seed >> 8) as usize % st.words.len()];
+            let step = ((ceiling - bottom) / word.chars().count() as f32).min(0.55);
+            for (i, c) in word.chars().enumerate() {
+                let at = f.at(x, ceiling - step * (i as f32 + 0.5), 0.77);
+                let size = [0.45, step * 0.85];
+                crate::signs::write(fine, &c.to_string(), at, f.n, size, rgb(0x14161a));
             }
         }
     }
@@ -811,23 +981,44 @@ pub(crate) fn gable(r: &[P2]) -> Slope {
     }
 }
 
-/// Pans, pignons, débords, rangs d'ardoises, lucarnes et cheminées.
-#[allow(clippy::too_many_arguments)]
+struct Roofing {
+    wall_top: f32,
+    roof_h: f32,
+    seed: u64,
+    wall: Color,
+    color: Color,
+    eaves: f32,
+    mansard: bool,
+    church: bool,
+    chimneys: u32,
+}
+
+/// Pans, pignons, débords, rangs d'ardoises, lucarnes et cheminées d'un contour.
 fn pitched(
     ring: &[P2],
     sl: &Slope,
-    [wall_top, roof_h]: [f32; 2],
-    seed: u64,
-    church: bool,
-    wall: Color,
-    color: Color,
+    court: bool,
+    r: &Roofing,
     base: &mut Mesh,
     detail: &mut Mesh,
     glow: &mut Mesh,
 ) {
+    let &Roofing {
+        wall_top,
+        roof_h,
+        seed,
+        wall,
+        color,
+        eaves,
+        mansard,
+        church,
+        chimneys,
+    } = r;
     let n = ring.len();
-    let orient = signed_area(ring).signum();
-    let eave = offset(ring, 0.35).unwrap_or_else(|| ring.to_vec());
+    // Autour d'une cour, « dehors » désigne le vide intérieur.
+    let side = if court { -1.0 } else { 1.0 };
+    let orient = signed_area(ring).signum() * side;
+    let eave = offset(ring, eaves * side).unwrap_or_else(|| ring.to_vec());
     let y1 = wall_top + roof_h;
     let p3 = |p: P2, y: f32| [p[0], y, p[1]];
     let lerp = |a: P2, b: P2, k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
@@ -879,7 +1070,8 @@ fn pitched(
         );
         // Lucarnes sur les longs pans
         let len = dist(a, b);
-        if church || roof_h < 1.8 || len < 6.0 || !hash_u(seed ^ i as u64).is_multiple_of(3) {
+        let some = mansard || hash_u(seed ^ i as u64).is_multiple_of(3);
+        if church || roof_h < 1.8 || len < 5.0 || !some {
             continue;
         }
         let count = ((len - 2.0) / 3.2).floor() as usize;
@@ -887,7 +1079,7 @@ fn pitched(
             let k = (d as f32 + 1.0) / (count as f32 + 1.0);
             let (e, t) = (lerp(a, b, k), lerp(ta, tb, k));
             // Façade de la lucarne au quart du pan, arrière enfoui dans la toiture.
-            let front = lerp(e, t, 0.25);
+            let front = lerp(e, t, if mansard { 0.45 } else { 0.25 });
             let depth = (dist(e, t) * 0.5).min(1.6);
             let back = [front[0] - out[0] * depth, front[1] - out[1] * depth];
             let mid = lerp(front, back, 0.5);
@@ -903,20 +1095,15 @@ fn pitched(
             f.rect(glow, [-0.3, 0.3], [y + 0.2, y + 0.85], 0.02, rgb(0x35495a));
         }
     }
-    let cap = shade(color, 0.8);
-    for t in triangulate(&sl.top, &[]) {
-        let v = t.map(|q| p3(q, y1));
-        base.tri(v[0], v[1], v[2], [0.0, 1.0, 0.0], cap);
-    }
-    if church {
+    if church || court || chimneys == 0 {
         return;
     }
     // Cheminées près des extrémités du faîtage.
     let c = centroid(&sl.top);
     let rot = -(ring[1][1] - ring[0][1]).atan2(ring[1][0] - ring[0][0]);
-    let count = 1 + (hash_u(seed >> 5) % 2) as usize;
+    let count = 1 + (hash_u(seed >> 5) % u64::from(chimneys)) as usize;
     for k in 0..count {
-        let pos = lerp(sl.top[(k * n / 2) % n], c, 0.15);
+        let pos = lerp(sl.top[(k * n / count.max(2)) % n], c, 0.15);
         let y = wall_top + roof_h * 0.4;
         let h = roof_h * 0.6 + 0.9;
         detail.boxed(p3(pos, y), [0.9, h, 0.5], rot, rgb(0x9c6350));
@@ -944,6 +1131,7 @@ mod tests {
         let (mut base, mut detail, mut fine, mut glow) = Default::default();
         let b = build(
             p,
+            &StylePack::default(),
             o,
             lidar,
             |_| 0.0,
@@ -1007,6 +1195,33 @@ mod tests {
         // Aucun pan ne regarde vers le bas.
         assert!(m.normals.iter().all(|n| n[1] > -0.01));
         assert!(offset(&p.outer, -5.0).is_none());
+    }
+
+    #[test]
+    fn mansard_roof_reaches_the_height_with_a_courtyard() {
+        let mut p = square(&[("building", "apartments")]);
+        p.outer = vec![[0., 0.], [24., 0.], [24., 20.], [0., 20.]];
+        p.holes = vec![vec![[9., 7.], [15., 7.], [15., 13.], [9., 13.]]];
+        let look = crate::style::Preset::Paris.pack();
+        let [mut base, mut detail, mut fine, mut glow]: [Mesh; 4] = Default::default();
+        let out = Out {
+            base: &mut base,
+            detail: &mut detail,
+            fine: &mut fine,
+            glow: &mut glow,
+        };
+        let b = build(&p, &look, None, Some(20.0), |_| 0.0, out);
+        assert_eq!(b.roof, Roof::Mansard);
+        assert!((top(&base) - 20.0).abs() < 0.01);
+        // La cour reste ouverte.
+        assert!(
+            !base
+                .positions
+                .iter()
+                .any(|v| v[1] > 19.0 && (v[0] - 12.0).abs() < 1.0)
+        );
+        // Balcons filants.
+        assert!(detail.positions.iter().any(|v| v[2] < -0.5 && v[1] > 5.0));
     }
 
     #[test]

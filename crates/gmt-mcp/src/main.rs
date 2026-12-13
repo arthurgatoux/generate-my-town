@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 const INSTRUCTIONS: &str = "Generate My Town construit une ville 3D depuis des données ouvertes ; \
 l'application doit être ouverte. Boucle de réalisme : 1) get_project_state (ou select_area puis \
-generate_layer layer=all) ; 2) monuments : list_landmarks, puis pour chaque bâtiment emblématique : get_building, capture_screenshot \
+generate_layer layer=all) ; 2) architecture : si get_project_state.architecture ne ressemble pas au lieu, set_architecture_style ; monuments : list_landmarks, puis pour chaque bâtiment emblématique : get_building, capture_screenshot \
 building_id (du sol au sommet), comparer au monument réel surtout en hauteur, model_landmark (keep_existing=true \
 pour ajouter une statue ou une flèche manquante), recapturer et corriger ; 3) list_points_of_interest, pour chaque lieu \
 get_streetview_images puis update_building (building_id) ; 4) capture_screenshot pour vérifier, corriger ; \
