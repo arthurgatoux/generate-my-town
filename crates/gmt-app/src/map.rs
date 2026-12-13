@@ -360,7 +360,15 @@ fn map_screen(
             let (lat, lon) = state.center;
             let map = Map::new(Some(tiles), &mut state.memory, lat_lon(lat, lon))
                 .zoom_with_ctrl(false)
-                .panning(!selecting);
+                .panning(!selecting)
+                // `panning` ne bloque pas le glisser : sans ceci la carte suit le tracé.
+                .drag_pan_buttons(if selecting {
+                    egui::DragPanButtons::empty()
+                } else {
+                    egui::DragPanButtons::PRIMARY
+                })
+                // Au pavé tactile, un effleurement à deux doigts ne doit pas zoomer en plein tracé.
+                .zoom_gesture(state.anchor.is_none());
             let response = map.show(ui, |ui, response, projector, _| {
                 let geo = |p: egui::Pos2| {
                     let g = projector.unproject(p.to_vec2());

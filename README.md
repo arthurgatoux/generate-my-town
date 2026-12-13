@@ -6,7 +6,7 @@ Carte du monde → zone → ville 3D visitable, pilotée par Claude Desktop (MCP
 ```sh
 cargo run --release -p gmt-app      # ou scripts/bundle.sh
 ```
-1. Rechercher un lieu, « Sélectionner une zone » (≤ 1,5 km²), « Générer la ville en 3D ».
+1. Rechercher un lieu, « Sélectionner une zone » (≤ 10 km²), « Générer la ville en 3D ».
 2. « ▶ Visiter » : ZQSD/WASD, flèches, souris (clic glissé), Maj, Espace, C (vue), E (porte).
 
 ## Connecter Claude Desktop
@@ -35,7 +35,7 @@ Outils : `get_project_state`, `select_area`, `list_data_sources`, `generate_laye
 google_api_key = "…"     # Street View Static API (optionnel)
 mapillary_token = "…"    # repli ouvert (optionnel)
 blender_path = "/Applications/Blender.app/Contents/MacOS/Blender"  # auto-détecté
-max_area_km2 = 1.5
+max_area_km2 = 10
 lidar_download = false   # nuages USGS (US)
 ```
 

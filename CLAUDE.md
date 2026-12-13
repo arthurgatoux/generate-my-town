@@ -44,7 +44,7 @@ Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<p
 - Assets Blender : `<projet>/blender/{street_lamp,bench,tree}.glb`, sinon `~/GenerateMyTown/assets/`.
 
 ## Mesures (M5)
-- Bâtiments détaillés : 0,25 km² = 0,92 M triangles, 1 km² = 2,15 M (chunks 285 Mo). Visite : 60 à 160 images/s selon le lancement (variation non expliquée, indépendante de la taille). 1 km² : environ 2 s de régénération avec les sources en cache (les 48 s d’origine étaient surtout des téléchargements). Matériau `stone` imposé = pas de volets.
+- Bâtiments détaillés : 0,25 km² = 0,92 M triangles, 1 km² = 2,15 M (chunks 285 Mo). Visite : 60 à 160 images/s selon le lancement (variation non expliquée, indépendante de la taille). 1 km² : environ 2 s de régénération avec les sources en cache (les 48 s d’origine étaient surtout des téléchargements). Matériau `stone` imposé = pas de volets. 9,9 km² (Vitré, 8 029 bâtiments) : 3 min, 1 Go de chunks, 1,9 Go de mémoire, 60 images/s, tout chargé d’un coup (pas de streaming : à revoir pour une zone de 10 km² très dense).
 
 ## Conventions
 - `gmt-mcp` n'écrit que le protocole sur stdout ; logs sur stderr.

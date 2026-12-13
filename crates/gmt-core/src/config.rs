@@ -20,7 +20,7 @@ impl Default for Config {
             google_api_key: None,
             mapillary_token: None,
             blender_path: None,
-            max_area_km2: 1.5,
+            max_area_km2: 10.0,
             lidar_download: false,
         }
     }
@@ -30,7 +30,7 @@ const TEMPLATE: &str = r#"# Generate My Town - configuration locale (ne pas part
 # google_api_key = ""      # Street View Static API
 # mapillary_token = ""     # https://www.mapillary.com/dashboard/developers
 # blender_path = "/Applications/Blender.app/Contents/MacOS/Blender"
-max_area_km2 = 1.5
+max_area_km2 = 10
 lidar_download = false     # nuages USGS 3DEP (lourds)
 "#;
 
@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn template_parses() {
         let c: super::Config = toml::from_str(super::TEMPLATE).unwrap();
-        assert_eq!(c.max_area_km2, 1.5);
+        assert_eq!(c.max_area_km2, 10.0);
         assert!(c.google_api_key.is_none());
     }
 }
