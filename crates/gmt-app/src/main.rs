@@ -1,5 +1,6 @@
 //! Generate My Town : application desktop (carte, génération, visite).
 
+mod autopilot;
 mod hud;
 mod map;
 mod player;
@@ -36,7 +37,7 @@ fn main() {
             remote::RemotePlugin,
             map::MapPlugin,
         ))
-        .add_systems(Update, session::poll_job)
+        .add_systems(Update, (session::poll_job, session::poll_claude))
         .add_systems(
             EguiPrimaryContextPass,
             (theme::apply, hud::ui, session::toasts).chain(),

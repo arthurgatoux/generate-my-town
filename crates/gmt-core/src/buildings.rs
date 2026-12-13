@@ -139,7 +139,7 @@ fn osm_height(p: &Poly, lidar: Option<f32>) -> (f32, &'static str) {
     (h, "défaut")
 }
 
-struct Obb {
+pub(crate) struct Obb {
     center: P2,
     /// Axe long (unitaire), demi-longueur, demi-largeur.
     axis: P2,
@@ -786,14 +786,14 @@ fn offset(ring: &[P2], d: f32) -> Option<Vec<P2>> {
 }
 
 /// Sommet des pans : un point par sommet du contour.
-struct Slope {
-    top: Vec<P2>,
+pub(crate) struct Slope {
+    pub(crate) top: Vec<P2>,
     run: f32,
     gable: bool,
 }
 
 /// Toit à deux pans d'un quadrilatère : le faîtage joint les milieux des petits côtés.
-fn gable(r: &[P2]) -> Slope {
+pub(crate) fn gable(r: &[P2]) -> Slope {
     let k = usize::from(dist(r[0], r[1]) > dist(r[1], r[2]));
     let mid = |i: usize| {
         let (a, b) = (r[i % 4], r[(i + 1) % 4]);

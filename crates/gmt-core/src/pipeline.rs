@@ -11,6 +11,7 @@ use crate::osm::{self, OsmData, Poly};
 use crate::parts;
 use crate::project::{Project, read_json, write_atomic, write_json};
 use crate::{glb, lidar};
+use anyhow::Context;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
@@ -254,6 +255,11 @@ fn build_layer(
         Layer::Buildings => {
             let measured = measured_heights(p, cfg, ctx, refresh, progress);
             let overrides = p.overrides()?;
+            let models = p.landmarks()?;
+            let hidden: std::collections::HashSet<&str> = models
+                .values()
+                .flat_map(|m| m.hide.iter().map(String::as_str))
+                .collect();
             let inside =
                 |q: [f32; 2]| q[0].abs() <= ctx.half[0] + 20.0 && q[1].abs() <= ctx.half[1] + 20.0;
             let mut used = std::collections::HashSet::new();
@@ -272,31 +278,53 @@ fn build_layer(
                         .into_iter()
                         .filter(|q| used.insert(q.id.clone()))
                         .collect();
+                    // Priorité : modèle de Claude, volumes OSM, puis bloc générique.
+                    let model = models.get(&b.id);
+                    let hide = hidden.contains(b.id.as_str());
                     // Hauteur ou toit imposés par Claude : il reprend la main sur le bloc entier.
-                    let replaced =
+                    let detailed =
                         covers && over.is_none_or(|o| o.height.is_none() && o.roof.is_none());
+                    // Un modèle qui « complète » laisse le rendu automatique en place.
+                    let replaces = model.is_some_and(|m| !m.keep_existing);
+                    let replaced = replaces || hide || detailed;
                     // Le bloc remplacé est généré à vide : il garde sa fiche (POI, nom, id).
                     let mut unused = layers::Chunk::default();
                     let target = if replaced { &mut unused } else { &mut *c };
-                    let info = buildings::build(
+                    let mut info = buildings::build(
                         b,
                         over,
                         measured.get(&b.id).copied().filter(|_| {
                             let c = crate::mesh::centroid(&b.outer);
-                            is_tower(b)
-                                || !towers.iter().any(|t| {
-                                    crate::mesh::point_in_polygon(c, &t.outer)
-                                        || parts::in_bounds(c, &t.outer)
-                                })
+                            is_tower(b) || !towers.iter().any(|t| parts::in_bounds(c, &t.outer))
                         }),
                         |q| ctx.terrain.height(q),
                         out(target),
                     );
-                    if replaced || !covers {
+                    if !replaces && !hide && (detailed || !covers) {
                         let site = parts::Site::new(Some(b), info.base_y, over);
+                        // La hauteur annoncée est celle du point le plus haut dessiné.
+                        info.height = info.height.max(parts::top(&found));
                         for q in found {
                             parts::build(q, site, out(c));
                         }
+                    }
+                    if let Some(m) = model {
+                        let anchor = crate::mesh::centroid(&b.outer);
+                        for v in &m.volumes {
+                            let site = parts::Site {
+                                ground: info.base_y,
+                                over: None,
+                                lattice: v.lattice,
+                                church: !v.windows,
+                            };
+                            parts::build(&v.to_part(anchor), site, out(c));
+                        }
+                        info.height = if replaces {
+                            m.height()
+                        } else {
+                            info.height.max(m.height())
+                        };
+                        info.height_source = "claude".into();
                     }
                     info
                 })
@@ -340,16 +368,18 @@ fn build_layer(
                     .as_ref()
                     .and_then(|b| overrides.get(b)?.sign.clone());
             }
-            // Pas de porte plantée au milieu du parvis d'une tour.
-            let doors: Vec<_> =
-                pois.iter()
-                    .filter(|poi| {
-                        !ctx.osm.buildings.iter().any(|b| {
-                            is_tower(b) && poi.building_id.as_deref() == Some(b.id.as_str())
-                        })
-                    })
-                    .cloned()
-                    .collect();
+            // Pas de porte plantée au milieu du parvis d'une tour ni dans un monument remodelé.
+            let models = p.landmarks()?;
+            let replaced = |id: &str| {
+                models.get(id).is_some_and(|m| !m.keep_existing)
+                    || models.values().any(|m| m.hide.iter().any(|h| h == id))
+                    || ctx.osm.buildings.iter().any(|b| b.id == id && is_tower(b))
+            };
+            let doors: Vec<_> = pois
+                .iter()
+                .filter(|poi| !poi.building_id.as_deref().is_some_and(replaced))
+                .cloned()
+                .collect();
             layers::doors(&doors, &mut chunks);
             write_json(&p.path("layers/pois_list.json"), &pois)?;
             json!({ "pois": pois.len() })
@@ -409,6 +439,154 @@ pub fn poi(p: &Project, id: &str) -> anyhow::Result<Poi> {
 pub fn buildings_list(p: &Project) -> anyhow::Result<Vec<Building>> {
     read_json(&p.path("layers/buildings_list.json"))
         .map_err(|_| anyhow::anyhow!("aucun bâtiment : générer d'abord la couche « buildings »"))
+}
+
+fn osm_data(p: &Project) -> anyhow::Result<OsmData> {
+    let raw = std::fs::read(p.path("sources/osm.json"))
+        .context("générer la zone avant (generate_layer layer=all)")?;
+    osm::parse(&raw, &p.meta.bbox.frame())
+}
+
+/// Intérêt patrimonial d'un bâtiment, d'après ses tags et les lieux qu'il contient.
+fn interest(tags: &crate::osm::Tags, inside: &[&Poi], height: f32, area: f32) -> u32 {
+    let has = |k: &str| u32::from(tags.contains_key(k));
+    let is = |k: &str, v: &[&str]| u32::from(tags.get(k).is_some_and(|x| v.contains(&x.as_str())));
+    let famous = [
+        "historic",
+        "museum",
+        "attraction",
+        "place_of_worship",
+        "townhall",
+        "theatre",
+        "castle",
+        "monument",
+    ];
+    let visits = inside
+        .iter()
+        .filter(|p| famous.iter().any(|f| p.kind.contains(f)))
+        .count() as u32;
+    3 * has("historic")
+        + 3 * has("heritage")
+        + 2 * (has("wikidata") | has("wikipedia"))
+        + 2 * (has("tourism") | has("man_made"))
+        + 2 * is("amenity", &["place_of_worship", "townhall", "theatre"])
+        + 2 * is(
+            "building",
+            &[
+                "church",
+                "cathedral",
+                "chapel",
+                "castle",
+                "tower",
+                "train_station",
+                "museum",
+            ],
+        )
+        + has("name")
+        // Plusieurs lieux à visiter dans un même bâtiment : monument, même sans tag.
+        + 3 * visits.min(4)
+        + u32::from(height > 25.0)
+        + u32::from(area > 2000.0)
+}
+
+/// Bâtiments que Claude devrait modéliser, les plus emblématiques d'abord.
+pub fn landmark_candidates(p: &Project) -> anyhow::Result<Value> {
+    let data = osm_data(p)?;
+    let pois = pois(p)?;
+    let models = p.landmarks()?;
+    let frame = p.meta.bbox.frame();
+    let mut found: Vec<(u32, Value)> = buildings_list(p)?
+        .iter()
+        .filter_map(|b| {
+            let poly = data.buildings.iter().find(|q| q.id == b.id)?;
+            let inside: Vec<&Poi> = pois
+                .iter()
+                .filter(|x| x.building_id.as_deref() == Some(&b.id))
+                .collect();
+            let area = crate::mesh::signed_area(&poly.outer).abs();
+            let score = interest(&poly.tags, &inside, b.height, area);
+            if score < 3 {
+                return None;
+            }
+            let places: Vec<&str> = inside.iter().map(|x| x.name.as_str()).take(6).collect();
+            let (lat, lon) = frame.to_geo(b.center[0], b.center[1]);
+            Some((
+                score,
+                json!({
+                    "id": b.id, "name": b.name, "places_inside": places, "score": score,
+                    "lat": lat, "lon": lon, "height": b.height,
+                    "modeled": models.contains_key(&b.id),
+                    "detailed_in_osm": parts::inside(poly, &data.parts).1,
+                }),
+            ))
+        })
+        .collect();
+    found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    found.truncate(25);
+    Ok(Value::Array(found.into_iter().map(|(_, v)| v).collect()))
+}
+
+/// Emprise et contexte d'un bâtiment, dans le repère attendu par `model_landmark`.
+pub fn building_info(p: &Project, id: &str) -> anyhow::Result<Value> {
+    let data = osm_data(p)?;
+    let poly = data
+        .buildings
+        .iter()
+        .find(|b| b.id == id)
+        .with_context(|| format!("bâtiment inconnu « {id} » (voir list_landmarks)"))?;
+    let c = crate::mesh::centroid(&poly.outer);
+    let round = |v: f32| (f64::from(v) * 10.0).round() / 10.0;
+    let local = |q: &[f32; 2]| [round(q[0] - c[0]), round(c[1] - q[1])];
+    let touches = |q: [f32; 2]| {
+        (0..poly.outer.len()).any(|i| {
+            let (a, b) = (poly.outer[i], poly.outer[(i + 1) % poly.outer.len()]);
+            crate::mesh::dist(q, crate::mesh::closest_on_segment(q, a, b)) < 1.0
+        })
+    };
+    let near: Vec<&str> = data
+        .buildings
+        .iter()
+        .filter(|o| o.id != poly.id && o.outer.iter().any(|&q| touches(q)))
+        .map(|o| o.id.as_str())
+        .take(30)
+        .collect();
+    let places: Vec<String> = pois(p)?
+        .into_iter()
+        .filter(|x| x.building_id.as_deref() == Some(id))
+        .map(|x| x.name)
+        .collect();
+    let (lat, lon) = p.meta.bbox.frame().to_geo(c[0], c[1]);
+    let current = buildings_list(p)?.into_iter().find(|b| b.id == id);
+    Ok(json!({
+        "id": id, "lat": lat, "lon": lon, "tags": poly.tags, "places_inside": places,
+        "footprint_east_north_m": poly.outer.iter().map(local).collect::<Vec<_>>(),
+        "courtyards_east_north_m": poly.holes.iter()
+            .map(|h| h.iter().map(local).collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        "height": current.map(|b| (b.height, b.height_source)),
+        "touching_buildings": near,
+        "current_model": p.landmarks()?.get(id),
+    }))
+}
+
+/// Centre, sol, hauteur et rayon d'un bâtiment, pour le cadrer en entier.
+pub fn building_extent(p: &Project, id: &str) -> anyhow::Result<([f32; 2], f32, f32, f32)> {
+    let data = osm_data(p)?;
+    let b = buildings_list(p)?
+        .into_iter()
+        .find(|b| b.id == id)
+        .with_context(|| format!("bâtiment inconnu « {id} »"))?;
+    let radius = data
+        .buildings
+        .iter()
+        .find(|q| q.id == id)
+        .map_or(10.0, |q| {
+            q.outer
+                .iter()
+                .map(|&v| crate::mesh::dist(v, b.center))
+                .fold(0.0, f32::max)
+        });
+    Ok((b.center, b.base_y, b.height, radius))
 }
 
 pub fn summary(p: &Project) -> anyhow::Result<Value> {

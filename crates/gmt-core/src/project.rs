@@ -3,6 +3,7 @@
 use crate::buildings::BuildingOverride;
 use crate::geo::BBox;
 use crate::interior::InteriorPlan;
+use crate::landmark::Landmark;
 use crate::layers::Prop;
 use anyhow::Context;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -142,6 +143,21 @@ impl Project {
         all.push(p);
         write_json(&self.path("props.json"), &all)?;
         Ok(all.len())
+    }
+
+    pub fn landmarks(&self) -> anyhow::Result<BTreeMap<String, Landmark>> {
+        self.read_or_default("landmarks.json")
+    }
+
+    /// Enregistre le modèle d'un monument ; sans volumes, il est retiré.
+    pub fn set_landmark(&self, id: &str, model: &Landmark) -> anyhow::Result<()> {
+        let mut all = self.landmarks()?;
+        if model.volumes.is_empty() {
+            all.remove(id);
+        } else {
+            all.insert(id.to_owned(), model.clone());
+        }
+        write_json(&self.path("landmarks.json"), &all)
     }
 
     fn interior_path(&self, poi_id: &str) -> PathBuf {

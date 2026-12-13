@@ -9,6 +9,8 @@ pub struct Config {
     pub google_api_key: Option<String>,
     pub mapillary_token: Option<String>,
     pub blender_path: Option<PathBuf>,
+    /// Claude Code, lancé après génération ; cherché aux emplacements habituels si absent.
+    pub claude_path: Option<PathBuf>,
     pub max_area_km2: f64,
     /// Télécharger les nuages de points USGS (plusieurs centaines de Mo par dalle).
     pub lidar_download: bool,
@@ -20,6 +22,7 @@ impl Default for Config {
             google_api_key: None,
             mapillary_token: None,
             blender_path: None,
+            claude_path: None,
             max_area_km2: 10.0,
             lidar_download: false,
         }
@@ -30,6 +33,7 @@ const TEMPLATE: &str = r#"# Generate My Town - configuration locale (ne pas part
 # google_api_key = ""      # Street View Static API
 # mapillary_token = ""     # https://www.mapillary.com/dashboard/developers
 # blender_path = "/Applications/Blender.app/Contents/MacOS/Blender"
+# claude_path = "/Users/vous/.local/bin/claude"  # auto-détecté
 max_area_km2 = 10
 lidar_download = false     # nuages USGS 3DEP (lourds)
 "#;

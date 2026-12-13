@@ -55,7 +55,7 @@ fn handshake_tools_and_calls() {
 
     let tools = client.request("tools/list", json!({}));
     let list = tools["result"]["tools"].as_array().unwrap();
-    assert_eq!(list.len(), 14);
+    assert_eq!(list.len(), 17);
     assert!(
         list.iter()
             .all(|t| t["inputSchema"]["additionalProperties"] == false)

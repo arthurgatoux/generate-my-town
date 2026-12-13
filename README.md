@@ -28,7 +28,13 @@ cargo run --release -p gmt-app      # ou scripts/bundle.sh
 
 Outils : `get_project_state`, `select_area`, `list_data_sources`, `generate_layer`, `get_scene_summary`,
 `list_points_of_interest`, `get_streetview_images`, `update_building`, `place_prop`, `generate_interior`,
-`run_blender_script`, `capture_screenshot`, `teleport_player`, `set_time_of_day`.
+`run_blender_script`, `capture_screenshot`, `teleport_player`, `set_time_of_day`,
+`list_landmarks`, `get_building`, `model_landmark`.
+
+**Monuments** : demander à Claude « Ouvre le projet <nom> et modélise ses monuments en low poly ».
+Depuis l'app, la case « Monuments modélisés par Claude après génération » le fait automatiquement :
+l'app lance Claude Code (`claude`, abonnement requis) sans outils intégrés ni connecteurs. Journal : `<projet>/claude.log`.
+Les modèles sont gardés dans `<projet>/landmarks.json` et restent visibles sans Claude.
 
 ## Configuration : `~/GenerateMyTown/config.toml` (créé au premier lancement)
 ```toml

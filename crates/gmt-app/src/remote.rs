@@ -176,11 +176,13 @@ impl Tools<'_> {
         }
         match (lat, lon) {
             (Some(lat), Some(lon)) => {
+                // Marge : un monument à cheval sur le bord a son centre juste dehors.
+                let [x, z] = project.meta.bbox.frame().to_local(lat, lon);
+                let (w, h) = project.meta.bbox.size_m();
                 anyhow::ensure!(
-                    project.meta.bbox.contains(lat, lon),
+                    x.abs() <= w as f32 / 2.0 + 250.0 && z.abs() <= h as f32 / 2.0 + 250.0,
                     "coordonnées hors de la zone du projet"
                 );
-                let [x, z] = project.meta.bbox.frame().to_local(lat, lon);
                 let y = self
                     .scene
                     .pois
@@ -205,6 +207,22 @@ impl Tools<'_> {
             let d = self.scene.half[0].max(self.scene.half[1]).max(80.0);
             return Ok(Some(
                 Transform::from_xyz(0.0, d * 1.7, d * 1.35).looking_at(Vec3::ZERO, Vec3::Y),
+            ));
+        }
+        if let Some(id) = &c.building_id {
+            // Vise la mi-hauteur, assez loin pour voir le sommet.
+            let ([x, z], base, height, radius) = pipeline::building_extent(self.project()?, id)?;
+            let target = Vec3::new(x, base + height * 0.5, z);
+            let heading = c.heading_deg.unwrap_or(0.0).to_radians();
+            let forward = Vec3::new(heading.sin(), 0.0, -heading.cos());
+            let pitch = c.pitch_deg.unwrap_or(8.0).clamp(0.0, 89.0).to_radians();
+            let distance = c
+                .distance
+                .unwrap_or_else(|| (height * 1.6).max(radius * 2.5).max(30.0))
+                .clamp(3.0, 1500.0);
+            let pos = target - forward * pitch.cos() * distance + Vec3::Y * pitch.sin() * distance;
+            return Ok(Some(
+                Transform::from_translation(pos).looking_at(target, Vec3::Y),
             ));
         }
         let Some((at, street)) = self.target(&c.poi_id, c.lat, c.lon)? else {
@@ -327,6 +345,35 @@ impl Tools<'_> {
                     Some(reply.clone()),
                 );
             }
+            Request::ListLandmarks(_) => send(Response::data(pipeline::landmark_candidates(
+                self.project()?,
+            )?)),
+            Request::GetBuilding(b) => send(Response::data(pipeline::building_info(
+                self.project()?,
+                &b.id,
+            )?)),
+            Request::ModelLandmark(m) => {
+                m.model.validate()?;
+                anyhow::ensure!(
+                    self.session.job.is_none(),
+                    "génération en cours, réessayer ensuite"
+                );
+                let project = self.project()?;
+                let known = pipeline::buildings_list(project)?;
+                for id in std::iter::once(&m.id).chain(&m.model.hide) {
+                    anyhow::ensure!(
+                        known.iter().any(|b| &b.id == id),
+                        "bâtiment inconnu « {id} » (voir list_landmarks)"
+                    );
+                }
+                project.set_landmark(&m.id, &m.model)?;
+                project.journal("model_landmark", json!(m))?;
+                self.session.generate(
+                    vec![Layer::Buildings, Layer::Pois],
+                    false,
+                    Some(reply.clone()),
+                );
+            }
             Request::PlaceProp(p) => {
                 anyhow::ensure!((0.2..=5.0).contains(&p.prop.scale), "scale entre 0,2 et 5");
                 anyhow::ensure!(
@@ -385,7 +432,7 @@ impl Tools<'_> {
                 }
                 *self.capture.0.lock().unwrap() = Some(Shot {
                     view,
-                    overview: c.overview,
+                    overview: c.overview || c.building_id.is_some(),
                     frames: 0,
                     requested: false,
                     target: None,

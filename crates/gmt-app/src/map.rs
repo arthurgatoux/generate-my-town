@@ -1,5 +1,6 @@
 //! Écran d'accueil : recherche, carte du monde, sélection de zone, connexion MCP.
 
+use crate::autopilot;
 use crate::remote::RemoteStatus;
 use crate::session::{Reload, Screen, Session};
 use crate::theme::{ACCENT, MUTED, PANEL, TEXT};
@@ -7,7 +8,6 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use gmt_core::config;
 use gmt_core::geo::BBox;
-use gmt_core::ipc::Layer;
 use gmt_core::project::Project;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
@@ -49,6 +49,7 @@ struct MapUi {
     projects: Option<Vec<Project>>,
     /// Projet dont la suppression attend confirmation.
     deleting: Option<String>,
+    claude_found: bool,
     blender: Option<std::path::PathBuf>,
 }
 
@@ -68,6 +69,9 @@ impl Default for MapUi {
             name: "ma-ville".into(),
             projects: None,
             deleting: None,
+            claude_found: config::Config::load()
+                .ok()
+                .is_some_and(|c| autopilot::find(&c).is_some()),
             blender: None,
         }
     }
@@ -229,6 +233,18 @@ fn map_screen(
                         east: c.x() + dlon,
                     });
                 }
+                if state.claude_found {
+                    let mut auto = session.auto_claude;
+                    if ui
+                        .checkbox(&mut auto, "Monuments modélisés par Claude après génération")
+                        .on_hover_text("Lance Claude Code : consomme votre quota Claude.")
+                        .changed()
+                    {
+                        session.set_auto_claude(auto);
+                    }
+                } else {
+                    ui.weak("Claude Code non détecté : monuments non modélisés");
+                }
                 if let Some(b) = state.selection {
                     let max = session.config.max_area_km2;
                     let (w, h) = b.size_m();
@@ -252,7 +268,7 @@ fn map_screen(
                         let name = state.name.clone();
                         match session.create_project(&name, b, &mut reload) {
                             Ok(()) => {
-                                session.generate(vec![Layer::All], false, None);
+                                session.generate_from_ui();
                                 state.projects = None;
                             }
                             Err(e) => session.notify(e.to_string()),
@@ -275,7 +291,7 @@ fn map_screen(
                         .add_enabled(session.job.is_none(), egui::Button::new("Régénérer"))
                         .clicked()
                     {
-                        session.generate(vec![Layer::All], false, None);
+                        session.generate_from_ui();
                     }
                 }
 

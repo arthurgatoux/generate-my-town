@@ -34,6 +34,14 @@ pub fn inside<'a>(outline: &Poly, parts: &'a [Poly]) -> (Vec<&'a Poly>, bool) {
     (found, replaces)
 }
 
+/// Point le plus haut d'un ensemble de volumes, depuis le sol.
+pub fn top(parts: &[&Poly]) -> f32 {
+    parts
+        .iter()
+        .filter_map(|p| number(p, "height"))
+        .fold(0.0, f32::max)
+}
+
 /// Contexte commun aux volumes d'un même monument.
 #[derive(Clone, Copy)]
 pub struct Site<'a> {
@@ -53,7 +61,10 @@ impl<'a> Site<'a> {
             ground,
             over,
             lattice: tag("tower:construction") == Some("lattice"),
-            church: tag("amenity") == Some("place_of_worship")
+            // Culte, statues et mémoriaux : pas de fenêtres d'immeuble.
+            church: tag("artwork_type").is_some()
+                || tag("memorial").is_some()
+                || tag("amenity") == Some("place_of_worship")
                 || matches!(tag("building"), Some("church" | "cathedral" | "chapel")),
         }
     }
@@ -283,7 +294,30 @@ pub fn build(p: &Poly, site: Site, out: buildings::Out) {
         }
     }
 
+    let ridge = (shape == "gabled" && p.outer.len() == 4 && roof_h > 0.0)
+        .then(|| buildings::gable(&p.outer).top);
     match revolved {
+        _ if ridge.is_some() => {
+            let ridge = ridge.unwrap_or_default();
+            let c = centroid(&p.outer);
+            for i in 0..4 {
+                let j = (i + 1) % 4;
+                let (a, b) = (p.outer[i], p.outer[j]);
+                let d = [(a[0] + b[0]) / 2.0 - c[0], (a[1] + b[1]) / 2.0 - c[1]];
+                let (ta, tb) = (p3(ridge[i], eave + roof_h), p3(ridge[j], eave + roof_h));
+                if dist(ridge[i], ridge[j]) < 0.01 {
+                    // Pignon
+                    out.base
+                        .tri(p3(a, eave), p3(b, eave), ta, [d[0], 0.0, d[1]], wall);
+                } else {
+                    top.quad(
+                        out.base,
+                        [p3(a, eave), p3(b, eave), tb, ta],
+                        [d[0], 1.0, d[1]],
+                    );
+                }
+            }
+        }
         Some(rings) if p.holes.is_empty() && roof_h > 0.0 => {
             let c = centroid(&p.outer);
             let at = |q: P2, (s, h): (f32, f32)| {

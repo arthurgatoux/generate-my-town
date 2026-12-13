@@ -1,5 +1,6 @@
 //! État de l'application et tâches de génération en arrière-plan.
 
+use crate::autopilot::{self, Run};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use gmt_core::config::{self, Config};
@@ -28,6 +29,8 @@ pub struct Job {
     layers: Vec<Layer>,
     reply: Option<Sender<Response>>,
     started: Instant,
+    /// Lancer Claude une fois cette génération réussie (boutons de l'app seulement).
+    then_claude: bool,
 }
 
 /// Au-delà, on répond « en cours » : les clients MCP abandonnent vers 60 s.
@@ -45,6 +48,9 @@ pub struct Session {
     pub time: f32,
     pub time_flows: bool,
     toast: Option<(String, Instant)>,
+    /// Modéliser les monuments avec Claude après chaque génération.
+    pub auto_claude: bool,
+    pub claude: Option<Run>,
     /// Issue de la dernière génération, pour get_project_state.
     pub last_job: Option<String>,
 }
@@ -69,6 +75,8 @@ impl Session {
             time: 10.5,
             time_flows: false,
             toast: None,
+            auto_claude: autopilot::enabled(),
+            claude: None,
             last_job: None,
         };
         if let Some(e) = error {
@@ -85,6 +93,14 @@ impl Session {
 
     /// Ouvre un projet et recharge toute la scène.
     pub fn open(&mut self, project: Project, reload: &mut MessageWriter<Reload>) {
+        // Claude travaille sur un projet précis : en changer l'arrête.
+        if self
+            .claude
+            .as_ref()
+            .is_some_and(|c| c.project != project.dir)
+        {
+            self.claude = None;
+        }
         self.project = Some(project);
         reload.write(Reload(pipeline::LAYERS.to_vec()));
     }
@@ -92,6 +108,14 @@ impl Session {
     pub fn delete(&mut self, project: &Project, reload: &mut MessageWriter<Reload>) {
         if self.job.is_some() {
             return self.notify("Génération en cours : réessayer quand elle est finie");
+        }
+        // Sinon il réécrirait dans le dossier effacé.
+        if self
+            .claude
+            .as_ref()
+            .is_some_and(|c| c.project == project.dir)
+        {
+            self.claude = None;
         }
         if let Err(e) = project.delete() {
             return self.notify(format!("{e:#}"));
@@ -118,6 +142,39 @@ impl Session {
     /// Lance la génération dans un thread. `reply` reçoit le résultat (appel MCP).
     pub fn generate(&mut self, layers: Vec<Layer>, refresh: bool, reply: Option<Sender<Response>>) {
         self.run_job(layers, refresh, reply, None);
+    }
+
+    /// Génération complète demandée depuis l'app : Claude prend la suite si la case est cochée.
+    pub fn generate_from_ui(&mut self) {
+        self.claude = None;
+        self.generate(vec![Layer::All], false, None);
+        let auto = self.auto_claude;
+        if let Some(job) = &mut self.job {
+            job.then_claude = auto;
+        }
+    }
+
+    pub fn set_auto_claude(&mut self, on: bool) {
+        self.auto_claude = on;
+        if !on {
+            self.claude = None;
+        }
+        if let Err(e) = autopilot::set_enabled(on) {
+            self.notify(format!("réglage non enregistré : {e}"));
+        }
+    }
+
+    fn start_claude(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let Some(claude) = autopilot::find(&self.config) else {
+            return self.notify("Claude Code introuvable : monuments non modélisés");
+        };
+        match Run::start(claude, &project) {
+            Ok(run) => self.claude = Some(run),
+            Err(e) => self.notify(format!("Claude non lancé : {e}")),
+        }
     }
 
     /// Modèles détaillés exportés par Blender, puis mobilier régénéré.
@@ -183,6 +240,7 @@ impl Session {
             layers,
             reply,
             started: Instant::now(),
+            then_claude: false,
         });
     }
 }
@@ -227,6 +285,9 @@ pub fn poll_job(mut session: ResMut<Session>, mut reload: MessageWriter<Reload>)
                         Response::error(e)
                     }
                 };
+                if job.then_claude && current && response.error.is_none() {
+                    session.start_claude();
+                }
                 if let Some(r) = job.reply.take() {
                     let _ = r.send(response);
                 }
@@ -245,9 +306,38 @@ pub fn poll_job(mut session: ResMut<Session>, mut reload: MessageWriter<Reload>)
     session.job = Some(job);
 }
 
+pub fn poll_claude(mut session: ResMut<Session>, exit: MessageReader<AppExit>) {
+    if !exit.is_empty() {
+        session.claude = None;
+        return;
+    }
+    if let Some(message) = session.claude.as_mut().and_then(Run::poll) {
+        session.claude = None;
+        session.notify(message);
+    }
+}
+
 /// Progression et messages, visibles sur tous les écrans.
 pub fn toasts(mut contexts: EguiContexts, mut session: ResMut<Session>) -> Result {
     let ctx = contexts.ctx_mut()?;
+    let mut stop = false;
+    if let Some(run) = &session.claude {
+        egui::Window::new("Claude modélise les monuments")
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0])
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.set_width(280.0);
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(run.steps.last().map_or("", String::as_str));
+                });
+                stop = ui.button("Arrêter").clicked();
+            });
+    }
+    if stop {
+        session.claude = None;
+    }
     if let Some(job) = &session.job {
         egui::Window::new("Génération en cours")
             .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])

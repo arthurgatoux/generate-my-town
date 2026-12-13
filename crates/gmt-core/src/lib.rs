@@ -7,6 +7,7 @@ pub mod glb;
 pub mod imagery;
 pub mod interior;
 pub mod ipc;
+pub mod landmark;
 pub mod layers;
 pub mod lidar;
 pub mod mesh;
