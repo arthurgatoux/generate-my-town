@@ -205,6 +205,11 @@ fn reload(
         return;
     }
     let Some(project) = &session.project else {
+        // Projet supprimé : la scène est vidée.
+        for (e, _) in &chunks {
+            commands.entity(e).despawn();
+        }
+        *scene = SceneData::default();
         return;
     };
     // Autre projet : on repart d'une scène vide.

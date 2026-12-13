@@ -11,6 +11,7 @@ pub mod layers;
 pub mod lidar;
 pub mod mesh;
 pub mod osm;
+pub mod parts;
 pub mod pipeline;
 pub mod project;
 

@@ -89,6 +89,20 @@ impl Session {
         reload.write(Reload(pipeline::LAYERS.to_vec()));
     }
 
+    pub fn delete(&mut self, project: &Project, reload: &mut MessageWriter<Reload>) {
+        if self.job.is_some() {
+            return self.notify("Génération en cours : réessayer quand elle est finie");
+        }
+        if let Err(e) = project.delete() {
+            return self.notify(format!("{e:#}"));
+        }
+        if self.project.as_ref().is_some_and(|p| p.dir == project.dir) {
+            self.project = None;
+            reload.write(Reload(pipeline::LAYERS.to_vec()));
+        }
+        self.notify(format!("Projet « {} » supprimé", project.meta.name));
+    }
+
     pub fn create_project(
         &mut self,
         name: &str,

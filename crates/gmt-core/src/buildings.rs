@@ -27,6 +27,10 @@ pub enum Material {
 }
 
 impl Material {
+    pub(crate) fn color_linear(self) -> Color {
+        rgb(self.color())
+    }
+
     fn color(self) -> u32 {
         match self {
             Material::Plaster => 0xe8dcc4,
@@ -547,6 +551,47 @@ impl Style {
             plinth: shade(rgb(Material::Stone.color()), 0.6),
         }
     }
+}
+
+/// Fenêtres sobres (sans volets) sur le mur d'un volume.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plain_facade(
+    a: P2,
+    b: P2,
+    n: P2,
+    [floor_y, top]: [f32; 2],
+    wall: Color,
+    material: Option<Material>,
+    detail: &mut Mesh,
+    fine: &mut Mesh,
+    glow: &mut Mesh,
+) {
+    let len = dist(a, b).max(0.01);
+    let f = Facade {
+        a,
+        t: [(b[0] - a[0]) / len, (b[1] - a[1]) / len],
+        n,
+    };
+    let style = Style {
+        tall: false,
+        curtain: material == Some(Material::Glass),
+        blind: false,
+        shop: false,
+        shutters: None,
+        trim: shade(wall, 1.25),
+        plinth: shade(wall, 0.7),
+    };
+    let seed = hash_u(u64::from(a[0].to_bits()) ^ u64::from(a[1].to_bits()));
+    facade(
+        &f,
+        len,
+        seed,
+        [floor_y, floor_y, top],
+        &style,
+        detail,
+        fine,
+        glow,
+    );
 }
 
 /// Soubassement, bandeaux, corniche et fenêtres d'un mur.

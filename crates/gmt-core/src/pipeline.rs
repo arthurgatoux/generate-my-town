@@ -8,6 +8,7 @@ use crate::ipc::Layer;
 use crate::layers::{self, Chunks, Poi, PropKind, Terrain};
 use crate::mesh::{Mesh, point_in_polygon};
 use crate::osm::{self, OsmData, Poly};
+use crate::parts;
 use crate::project::{Project, read_json, write_atomic, write_json};
 use crate::{glb, lidar};
 use serde_json::{Value, json};
@@ -71,11 +72,25 @@ fn load(p: &Project, refresh: bool, progress: &dyn Fn(&str)) -> anyhow::Result<C
     let half = [w as f32 / 2.0, h as f32 / 2.0];
 
     let osm_path = p.path("sources/osm.json");
-    if refresh || !osm_path.exists() {
+    // La requête est notée à côté du cache : si elle change (nouvelles données), on retélécharge.
+    let query_path = p.path("sources/osm.query");
+    let query = osm::query(&bbox);
+    let outdated = std::fs::read_to_string(&query_path).map_or(true, |q| q != query);
+    if refresh || outdated || !osm_path.exists() {
         progress("Téléchargement OpenStreetMap…");
-        let data = osm::download(&bbox)?;
-        osm::parse(&data, &frame)?; // ne pas mettre en cache une réponse invalide
-        write_atomic(&osm_path, &data)?;
+        // Ne pas mettre en cache une réponse invalide.
+        let fresh = osm::download(&bbox).and_then(|d| osm::parse(&d, &frame).map(|_| d));
+        match fresh {
+            Ok(data) => {
+                write_atomic(&osm_path, &data)?;
+                write_atomic(&query_path, query.as_bytes())?;
+            }
+            // Hors ligne : l'ancien cache reste utilisable.
+            Err(e) if !refresh && osm_path.exists() => {
+                progress(&format!("OpenStreetMap indisponible, cache conservé : {e}"));
+            }
+            Err(e) => return Err(e),
+        }
     }
     let osm = osm::parse(&std::fs::read(&osm_path)?, &frame)?;
 
@@ -207,6 +222,19 @@ fn write_chunks(p: &Project, layer: &str, chunks: &Chunks) -> anyhow::Result<usi
     Ok(tris)
 }
 
+fn is_tower(p: &crate::osm::Poly) -> bool {
+    p.tags.get("man_made").is_some_and(|v| v == "tower")
+}
+
+fn out(c: &mut layers::Chunk) -> Out<'_> {
+    Out {
+        base: &mut c.base,
+        detail: &mut c.detail,
+        fine: &mut c.fine,
+        glow: &mut c.glow,
+    }
+}
+
 fn build_layer(
     p: &Project,
     cfg: &Config,
@@ -228,6 +256,9 @@ fn build_layer(
             let overrides = p.overrides()?;
             let inside =
                 |q: [f32; 2]| q[0].abs() <= ctx.half[0] + 20.0 && q[1].abs() <= ctx.half[1] + 20.0;
+            let mut used = std::collections::HashSet::new();
+            // Sous une tour, le LiDAR mesure la tour et non le bâtiment au sol.
+            let towers: Vec<_> = ctx.osm.buildings.iter().filter(|b| is_tower(b)).collect();
             let list: Vec<Building> = ctx
                 .osm
                 .buildings
@@ -235,20 +266,49 @@ fn build_layer(
                 .filter(|b| inside(crate::mesh::centroid(&b.outer)))
                 .map(|b| {
                     let c = layers::chunk_at(&mut chunks, crate::mesh::centroid(&b.outer));
-                    buildings::build(
+                    let over = overrides.get(&b.id);
+                    let (found, covers) = parts::inside(b, &ctx.osm.parts);
+                    let found: Vec<_> = found
+                        .into_iter()
+                        .filter(|q| used.insert(q.id.clone()))
+                        .collect();
+                    // Hauteur ou toit imposés par Claude : il reprend la main sur le bloc entier.
+                    let replaced =
+                        covers && over.is_none_or(|o| o.height.is_none() && o.roof.is_none());
+                    // Le bloc remplacé est généré à vide : il garde sa fiche (POI, nom, id).
+                    let mut unused = layers::Chunk::default();
+                    let target = if replaced { &mut unused } else { &mut *c };
+                    let info = buildings::build(
                         b,
-                        overrides.get(&b.id),
-                        measured.get(&b.id).copied(),
+                        over,
+                        measured.get(&b.id).copied().filter(|_| {
+                            let c = crate::mesh::centroid(&b.outer);
+                            is_tower(b)
+                                || !towers.iter().any(|t| {
+                                    crate::mesh::point_in_polygon(c, &t.outer)
+                                        || parts::in_bounds(c, &t.outer)
+                                })
+                        }),
                         |q| ctx.terrain.height(q),
-                        Out {
-                            base: &mut c.base,
-                            detail: &mut c.detail,
-                            fine: &mut c.fine,
-                            glow: &mut c.glow,
-                        },
-                    )
+                        out(target),
+                    );
+                    if replaced || !covers {
+                        let site = parts::Site::new(Some(b), info.base_y, over);
+                        for q in found {
+                            parts::build(q, site, out(c));
+                        }
+                    }
+                    info
                 })
                 .collect();
+            // Volumes sans emprise englobante.
+            for q in ctx.osm.parts.iter().filter(|q| !used.contains(&q.id)) {
+                let center = crate::mesh::centroid(&q.outer);
+                if inside(center) {
+                    let site = parts::Site::new(None, ctx.terrain.height(center), None);
+                    parts::build(q, site, out(layers::chunk_at(&mut chunks, center)));
+                }
+            }
             write_json(&p.path("layers/buildings_list.json"), &list)?;
             json!({ "buildings": list.len(), "measured_by_lidar": list.iter().filter(|b| b.height_source == "lidar").count() })
         }
@@ -280,7 +340,17 @@ fn build_layer(
                     .as_ref()
                     .and_then(|b| overrides.get(b)?.sign.clone());
             }
-            layers::doors(&pois, &mut chunks);
+            // Pas de porte plantée au milieu du parvis d'une tour.
+            let doors: Vec<_> =
+                pois.iter()
+                    .filter(|poi| {
+                        !ctx.osm.buildings.iter().any(|b| {
+                            is_tower(b) && poi.building_id.as_deref() == Some(b.id.as_str())
+                        })
+                    })
+                    .cloned()
+                    .collect();
+            layers::doors(&doors, &mut chunks);
             write_json(&p.path("layers/pois_list.json"), &pois)?;
             json!({ "pois": pois.len() })
         }
@@ -442,6 +512,11 @@ mod tests {
         }
         shift(&mut v);
         write_json(&p.path("sources/osm.json"), &v).unwrap();
+        write_atomic(
+            &p.path("sources/osm.query"),
+            osm::query(&p.meta.bbox).as_bytes(),
+        )
+        .unwrap();
         write_json(&p.path("sources/dem.json"), &Grid::flat(bbox)).unwrap();
         let cfg = Config::default();
         let stats = generate(&p, &cfg, Layer::All, false, &|_| {}).unwrap();

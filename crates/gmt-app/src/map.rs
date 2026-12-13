@@ -47,6 +47,8 @@ struct MapUi {
     selection: Option<BBox>,
     name: String,
     projects: Option<Vec<Project>>,
+    /// Projet dont la suppression attend confirmation.
+    deleting: Option<String>,
     blender: Option<std::path::PathBuf>,
 }
 
@@ -65,6 +67,7 @@ impl Default for MapUi {
             selection: None,
             name: "ma-ville".into(),
             projects: None,
+            deleting: None,
             blender: None,
         }
     }
@@ -280,13 +283,46 @@ fn map_screen(
                     ui.separator();
                     ui.label("Mes projets");
                     for p in projects {
-                        if ui.button(&p.meta.name).clicked() {
+                        let name = p.meta.name.clone();
+                        let (open, delete) = ui
+                            .horizontal(|ui| {
+                                let open = ui.button(&name).clicked();
+                                let delete = ui
+                                    .add_enabled(
+                                        session.job.is_none(),
+                                        egui::Button::new("Supprimer").small(),
+                                    )
+                                    .clicked();
+                                (open, delete)
+                            })
+                            .inner;
+                        if delete {
+                            state.deleting = Some(name.clone());
+                        }
+                        if state.deleting.as_ref() == Some(&name) {
+                            ui.colored_label(
+                                ACCENT,
+                                format!(
+                                    "Supprimer « {name} » et toutes ses données ? Irréversible."
+                                ),
+                            );
+                            ui.horizontal(|ui| {
+                                if ui.button("Oui, supprimer").clicked() {
+                                    session.delete(&p, &mut reload);
+                                    state.deleting = None;
+                                    state.projects = None;
+                                }
+                                if ui.button("Annuler").clicked() {
+                                    state.deleting = None;
+                                }
+                            });
+                        } else if open {
                             let b = p.meta.bbox;
                             state.center = b.center();
                             state.memory.follow_my_position();
                             let _ = state.memory.set_zoom(15.5);
                             state.selection = Some(b);
-                            state.name = p.meta.name.clone();
+                            state.name = name;
                             session.open(p, &mut reload);
                         }
                     }

@@ -37,6 +37,8 @@ Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<p
 - Images Street View : mémoire uniquement (TTL court), jamais sur disque.
 - Licences : OSM ODbL (attribution dans l'UI), Copernicus DEM, IGN Licence Ouverte 2.0, personnage CC0 (Quaternius).
 - Bâtiments : relief en géométrie (pas de textures). Maillages `base` (collision : murs et pans), `detail` (450 m), `fine` (130 m : croisillons, appuis, linteaux), `glow`. Toits à pans par décalage de l'emprise (L, U…), plats si hangar, > 18 m, > 900 m², cour intérieure ou décalage impossible. Rez-de-chaussée calé sur le sol médian.
+- Monuments : volumes OSM `building:part` (Simple 3D Buildings, `parts.rs`), qui remplacent l'emprise s'ils en couvrent la moitié ; tours métalliques en treillis. Un override `height`/`roof` revient au bloc. Sans `building:part` dans OSM, rendu générique.
+- `sources/osm.query` : si la requête change, les sources sont retéléchargées (cache conservé hors ligne).
 - Captures MCP rendues **hors écran** (JPEG 1280×800) : une fenêtre réduite donnait une image noire. L'UI n'y figure pas, les enseignes sont listées dans `nearby_labels`.
 - Génération : réponse « en cours » après 40 s (les clients MCP abandonnent vers 60 s), suite via `get_project_state`.
 - Assets Blender : `<projet>/blender/{street_lamp,bench,tree}.glb`, sinon `~/GenerateMyTown/assets/`.

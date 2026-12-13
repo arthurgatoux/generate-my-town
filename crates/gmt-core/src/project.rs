@@ -99,6 +99,13 @@ impl Project {
         v
     }
 
+    /// Efface le dossier du projet, définitivement. Refuse un dossier sans `project.json`.
+    pub fn delete(&self) -> anyhow::Result<()> {
+        Self::open(&self.dir)?;
+        std::fs::remove_dir_all(&self.dir)
+            .with_context(|| format!("suppression {}", self.dir.display()))
+    }
+
     pub fn path(&self, rel: &str) -> PathBuf {
         self.dir.join(rel)
     }
@@ -189,6 +196,13 @@ mod tests {
         assert!(Project::create(&root, "a", b).is_ok());
         assert!(Project::create(&root, "a", BBox { east: 1.02, ..b }).is_err());
         assert_eq!(Project::list(&root).len(), 1);
+        let other = Project {
+            dir: root.clone(),
+            ..Project::list(&root).remove(0)
+        };
+        assert!(other.delete().is_err(), "dossier sans project.json");
+        Project::list(&root)[0].delete().unwrap();
+        assert!(Project::list(&root).is_empty() && root.exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

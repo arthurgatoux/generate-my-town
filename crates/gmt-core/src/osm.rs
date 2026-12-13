@@ -33,6 +33,8 @@ pub struct Point {
 #[derive(Debug, Default)]
 pub struct OsmData {
     pub buildings: Vec<Poly>,
+    /// Volumes `building:part` des monuments, à part des bâtiments (POI, minimap).
+    pub parts: Vec<Poly>,
     pub roads: Vec<Way>,
     pub areas: Vec<Poly>,
     pub waterways: Vec<Way>,
@@ -75,11 +77,26 @@ struct Member {
     geometry: Vec<Option<LatLon>>,
 }
 
+impl OsmData {
+    fn add(&mut self, poly: Poly) {
+        if poly.tags.contains_key("building") {
+            self.buildings.push(poly);
+        } else if let Some(v) = poly.tags.get("building:part") {
+            if v != "no" {
+                self.parts.push(poly);
+            }
+        } else {
+            self.areas.push(poly);
+        }
+    }
+}
+
 pub fn query(b: &BBox) -> String {
     let bb = format!("{},{},{},{}", b.south, b.west, b.north, b.east);
     format!(
         "[out:json][timeout:90];(\
 way[\"building\"]({bb});relation[\"building\"]({bb});\
+way[\"building:part\"]({bb});relation[\"building:part\"]({bb});\
 way[\"highway\"]({bb});\
 way[\"landuse\"]({bb});way[\"leisure\"]({bb});way[\"natural\"]({bb});relation[\"natural\"=\"water\"]({bb});\
 way[\"waterway\"]({bb});way[\"amenity\"]({bb});\
@@ -190,11 +207,7 @@ pub fn parse(data: &[u8], frame: &Frame) -> anyhow::Result<OsmData> {
                         outer,
                         holes: vec![],
                     };
-                    if poly.tags.contains_key("building") {
-                        out.buildings.push(poly);
-                    } else {
-                        out.areas.push(poly);
-                    }
+                    out.add(poly);
                 }
             }
             "relation" => {
@@ -219,11 +232,7 @@ pub fn parse(data: &[u8], frame: &Frame) -> anyhow::Result<OsmData> {
                             .collect(),
                         outer,
                     };
-                    if poly.tags.contains_key("building") {
-                        out.buildings.push(poly);
-                    } else {
-                        out.areas.push(poly);
-                    }
+                    out.add(poly);
                 }
             }
             _ => {}
@@ -251,6 +260,23 @@ mod tests {
         let rel = d.buildings.iter().find(|b| b.id.starts_with('r')).unwrap();
         assert_eq!(rel.outer.len(), 4);
         assert_eq!(rel.holes.len(), 1);
+    }
+
+    #[test]
+    fn building_parts_are_kept_apart() {
+        let square = r#""geometry":[{"lat":48,"lon":1},{"lat":48,"lon":1.001},{"lat":48.001,"lon":1.001},{"lat":48.001,"lon":1},{"lat":48,"lon":1}]"#;
+        let data = format!(
+            r#"{{"elements":[{{"type":"way","id":1,"tags":{{"building:part":"yes"}},{square}}},{{"type":"way","id":2,"tags":{{"building:part":"no"}},{square}}}]}}"#
+        );
+        let d = parse(
+            data.as_bytes(),
+            &Frame {
+                lat0: 48.0,
+                lon0: 1.0,
+            },
+        )
+        .unwrap();
+        assert_eq!((d.parts.len(), d.buildings.len(), d.areas.len()), (1, 0, 0));
     }
 
     #[test]
