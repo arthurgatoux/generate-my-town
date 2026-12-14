@@ -1,4 +1,4 @@
-//! Personnage, caméra, collisions, portes et intérieurs.
+//! Personnage, véhicules, caméra, collisions, portes et intérieurs.
 
 use crate::remote::Capture;
 use crate::session::{Screen, Session};
@@ -13,13 +13,14 @@ use bevy::world_serialization::WorldInstanceReady;
 use bevy_egui::input::EguiWantsInput;
 use gmt_core::interior::{InteriorPlan, default_plan};
 use gmt_core::layers::Poi;
+use gmt_core::mesh::{Mesh as Model, rgb};
 use std::time::Duration;
 
 const MODEL: &str = "embedded://gmt_app/character.glb";
-/// Hauteur du centre de la capsule au-dessus des pieds (marches de 25 cm franchies).
-const CAPSULE_Y: f32 = 1.1;
 /// Profondeur à laquelle sont construits les intérieurs.
 const UNDERGROUND: f32 = -200.0;
+/// Hauteur de vol au-dessus du sol (ou du toit survolé).
+const HELI_ALTITUDE: std::ops::RangeInclusive<f32> = 2.0..=300.0;
 
 pub struct PlayerPlugin;
 
@@ -27,10 +28,18 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "character.glb");
         app.init_resource::<Player>()
-            .add_systems(Startup, setup)
+            .add_systems(Startup, (setup, spawn_vehicles))
             .add_systems(
                 Update,
-                (place_on_new_project, control, doors, camera, animate).chain(),
+                (
+                    place_on_new_project,
+                    control,
+                    doors,
+                    vehicles,
+                    camera,
+                    animate,
+                )
+                    .chain(),
             );
     }
 }
@@ -43,6 +52,28 @@ pub struct MainCamera;
 
 #[derive(Component)]
 struct InteriorEntity;
+
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Vehicle {
+    #[default]
+    Foot,
+    Car,
+    Heli,
+}
+
+impl Vehicle {
+    /// Rayon de collision (m).
+    fn radius(self) -> f32 {
+        match self {
+            Vehicle::Foot => 0.35,
+            Vehicle::Car => 1.3,
+            Vehicle::Heli => 1.6,
+        }
+    }
+}
+
+#[derive(Component)]
+struct Rotor;
 
 struct Inside {
     poi_id: String,
@@ -65,6 +96,9 @@ pub struct Player {
     pitch: f32,
     distance: f32,
     pub first_person: bool,
+    pub vehicle: Vehicle,
+    /// Plan plein écran ouvert : les commandes de déplacement sont gelées.
+    pub map_open: bool,
     vy: f32,
     facing: f32,
     moving: Motion,
@@ -86,6 +120,8 @@ impl Default for Player {
             pitch: 0.35,
             distance: 7.0,
             first_person: false,
+            vehicle: Vehicle::Foot,
+            map_open: false,
             vy: 0.0,
             facing: 0.0,
             moving: Motion::Idle,
@@ -205,14 +241,19 @@ fn animate(
 
 /// Point de route le plus proche du centre : départ dans la rue.
 fn start_point(scene: &SceneData) -> Vec3 {
-    let p = scene
-        .roads
+    let p = nearest_road(&scene.roads, [0.0, 0.0]);
+    Vec3::new(p[0], 150.0, p[1])
+}
+
+/// Point de route le plus proche, ou `to` s'il n'y a pas de route.
+pub fn nearest_road(roads: &[Vec<[f32; 2]>], to: [f32; 2]) -> [f32; 2] {
+    let d = |p: &[f32; 2]| (p[0] - to[0]).hypot(p[1] - to[1]);
+    roads
         .iter()
         .flatten()
-        .min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])))
+        .min_by(|a, b| d(a).total_cmp(&d(b)))
         .copied()
-        .unwrap_or([0.0, 0.0]);
-    Vec3::new(p[0], 150.0, p[1])
+        .unwrap_or(to)
 }
 
 fn place_on_new_project(
@@ -228,6 +269,8 @@ fn place_on_new_project(
     player.placed = scene.project.clone();
     player.pos = start_point(&scene);
     player.vy = 0.0;
+    player.vehicle = Vehicle::Foot;
+    player.map_open = false;
     player.inside = None;
     player.pending = None;
     for e in &interior {
@@ -240,6 +283,7 @@ fn control(
     time: Res<Time>,
     session: Res<Session>,
     capture: Res<Capture>,
+    scene: Res<SceneData>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
@@ -254,8 +298,11 @@ fn control(
         return;
     };
     let visiting = session.screen == Screen::Visit && session.project.is_some();
-    let show =
-        visiting && !player.first_person && player.inside.is_none() && !capture.hides_player();
+    let show = visiting
+        && player.vehicle == Vehicle::Foot
+        && !player.first_person
+        && player.inside.is_none()
+        && !capture.hides_player();
     *visibility = if show {
         Visibility::Visible
     } else {
@@ -277,7 +324,7 @@ fn control(
         player.distance = (player.distance - scroll.delta.y * 0.3).clamp(2.5, 40.0);
     }
 
-    let keyboard = !egui.wants_any_keyboard_input();
+    let keyboard = !egui.wants_any_keyboard_input() && !player.map_open;
     let down = |codes: &[KeyCode]| keyboard && codes.iter().any(|&k| keys.pressed(k));
     let axis =
         |plus: &[KeyCode], minus: &[KeyCode]| down(plus) as i8 as f32 - down(minus) as i8 as f32;
@@ -292,19 +339,49 @@ fn control(
     if keyboard && keys.just_pressed(KeyCode::KeyC) {
         player.first_person = !player.first_person;
     }
+    if keyboard && player.inside.is_none() && keys.just_pressed(KeyCode::KeyV) {
+        player.vehicle = match player.vehicle {
+            Vehicle::Foot => Vehicle::Car,
+            Vehicle::Car => Vehicle::Heli,
+            Vehicle::Heli => Vehicle::Foot,
+        };
+    }
+    let vehicle = player.vehicle;
+    // En véhicule, gauche/droite tournent : le nez suit toujours la caméra.
+    if vehicle != Vehicle::Foot {
+        player.yaw -= side * 1.8 * dt;
+        player.facing = player.yaw + std::f32::consts::PI;
+    }
     let run = down(&[KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let look = Vec3::new(-player.yaw.sin(), 0.0, -player.yaw.cos());
     let right = Vec3::new(-look.z, 0.0, look.x);
-    let wish = (look * forward + right * side).normalize_or_zero();
-    let speed = if run { 8.0 } else { 3.2 };
+    let strafe = if vehicle == Vehicle::Foot { side } else { 0.0 };
+    let wish = (look * forward + right * strafe).normalize_or_zero();
+    let speed = match (vehicle, run) {
+        (Vehicle::Foot, false) => 3.2,
+        (Vehicle::Foot, true) => 8.0,
+        (Vehicle::Car, false) => 14.0,
+        (Vehicle::Car, true) => 28.0,
+        (Vehicle::Heli, false) => 20.0,
+        (Vehicle::Heli, true) => 50.0,
+    };
 
     if wish != Vec3::ZERO {
-        player.pos = walk(&body_move, player.pos, wish * speed, dt);
-        let target = wish.x.atan2(wish.z);
-        let diff = (target - player.facing + std::f32::consts::PI)
-            .rem_euclid(std::f32::consts::TAU)
-            - std::f32::consts::PI;
-        player.facing += diff * (dt * 12.0).min(1.0);
+        player.pos = walk(&body_move, player.pos, wish * speed, dt, vehicle.radius());
+        if vehicle == Vehicle::Foot {
+            let target = wish.x.atan2(wish.z);
+            let diff = (target - player.facing + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            player.facing += diff * (dt * 12.0).min(1.0);
+        }
+    }
+
+    // Hors du terrain il n'y a plus de sol : les véhicules restent sur la zone.
+    if vehicle != Vehicle::Foot {
+        let [hx, hz] = scene.half;
+        player.pos.x = player.pos.x.clamp(-hx, hx);
+        player.pos.z = player.pos.z.clamp(-hz, hz);
     }
 
     // Sol : rayon vers le bas, depuis la taille.
@@ -317,6 +394,22 @@ fn control(
             &SpatialQueryFilter::default(),
         )
         .map(|h| player.pos.y + 1.2 - h.distance);
+
+    if vehicle == Vehicle::Heli {
+        // Pas de Ctrl : macOS réserve Ctrl + flèches et Ctrl + Espace.
+        let climb = axis(&[KeyCode::Space], &[KeyCode::KeyX]);
+        player.pos.y += climb * if run { 30.0 } else { 12.0 } * dt;
+        if let Some(g) = ground {
+            player.pos.y = player
+                .pos
+                .y
+                .clamp(g + HELI_ALTITUDE.start(), g + HELI_ALTITUDE.end());
+        }
+        player.vy = 0.0;
+        player.moving = Motion::Idle;
+        return;
+    }
+
     let mut grounded = false;
     if let Some(g) = ground {
         player.vy -= 18.0 * dt;
@@ -331,6 +424,10 @@ fn control(
             player.pos.y = y;
         }
     }
+    if vehicle == Vehicle::Car {
+        player.moving = Motion::Idle;
+        return;
+    }
     if grounded && keyboard && keys.just_pressed(KeyCode::Space) {
         player.vy = 6.0;
         grounded = false;
@@ -343,11 +440,95 @@ fn control(
     };
 }
 
+/// Voiture et hélico en boîtes, nez vers +Z comme le personnage.
+fn spawn_vehicles(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let material = materials.add(StandardMaterial {
+        perceptual_roughness: 0.6,
+        ..default()
+    });
+    let (paint, glass, dark) = (rgb(0xd8552b), rgb(0x2b3a4a), rgb(0x1a1a1c));
+
+    let mut car = Model::default();
+    car.boxed([0.0, 0.35, 0.0], [1.9, 0.6, 4.2], 0.0, paint);
+    car.boxed([0.0, 0.95, -0.3], [1.7, 0.55, 2.2], 0.0, glass);
+    car.boxed([0.0, 1.5, -0.3], [1.72, 0.08, 1.9], 0.0, paint);
+    for x in [-0.9, 0.9] {
+        for z in [-1.35, 1.35] {
+            car.boxed([x, 0.0, z], [0.3, 0.7, 0.7], 0.0, dark);
+        }
+    }
+
+    let mut heli = Model::default();
+    heli.boxed([0.0, 0.5, 0.0], [1.6, 1.4, 2.6], 0.0, paint);
+    heli.boxed([0.0, 0.8, 1.55], [1.4, 0.9, 0.5], 0.0, glass);
+    heli.boxed([0.0, 1.3, -2.8], [0.3, 0.3, 3.2], 0.0, paint);
+    heli.boxed([0.0, 1.3, -4.3], [0.12, 1.1, 0.5], 0.0, paint);
+    heli.boxed([0.0, 1.9, 0.0], [0.2, 0.45, 0.2], 0.0, dark);
+    for x in [-0.85, 0.85] {
+        heli.boxed([x, 0.0, 0.0], [0.12, 0.12, 2.8], 0.0, dark);
+        heli.boxed([x, 0.1, 0.0], [0.1, 0.5, 0.1], 0.0, dark);
+    }
+    let mut blades = Model::default();
+    blades.boxed([0.0, 0.0, 0.0], [7.5, 0.05, 0.3], 0.0, dark);
+    blades.boxed([0.0, 0.0, 0.0], [0.3, 0.05, 7.5], 0.0, dark);
+
+    for (vehicle, model) in [(Vehicle::Car, car), (Vehicle::Heli, heli)] {
+        let mut e = commands.spawn((
+            vehicle,
+            Mesh3d(meshes.add(bevy_mesh(&model, Vec3::ZERO))),
+            MeshMaterial3d(material.clone()),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+        if vehicle == Vehicle::Heli {
+            e.with_child((
+                Rotor,
+                Mesh3d(meshes.add(bevy_mesh(&blades, Vec3::ZERO))),
+                MeshMaterial3d(material.clone()),
+                Transform::from_xyz(0.0, 2.35, 0.0),
+            ));
+        }
+    }
+}
+
+fn vehicles(
+    time: Res<Time>,
+    player: Res<Player>,
+    session: Res<Session>,
+    capture: Res<Capture>,
+    mut rides: Query<(&Vehicle, &mut Transform, &mut Visibility), Without<Rotor>>,
+    mut rotors: Query<&mut Transform, With<Rotor>>,
+) {
+    let shown = session.screen == Screen::Visit
+        && session.project.is_some()
+        && !player.first_person
+        && player.inside.is_none()
+        && !capture.hides_player();
+    for (&vehicle, mut t, mut v) in &mut rides {
+        *v = if shown && vehicle == player.vehicle {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        t.translation = player.pos;
+        t.rotation = Quat::from_rotation_y(player.facing);
+    }
+    for mut t in &mut rotors {
+        t.rotate_y(time.delta_secs() * 18.0);
+    }
+}
+
 /// Déplacement horizontal avec glissement sur les murs.
-pub fn walk(mover: &MoveAndSlide, feet: Vec3, velocity: Vec3, dt: f32) -> Vec3 {
+pub fn walk(mover: &MoveAndSlide, feet: Vec3, velocity: Vec3, dt: f32, radius: f32) -> Vec3 {
+    // 30 cm de garde au sol ; le personnage fait 1,6 m de capsule.
+    let length = (1.6 - 2.0 * radius).max(0.0);
     let out = mover.move_and_slide(
-        &Collider::capsule(0.35, 0.9),
-        feet + Vec3::Y * CAPSULE_Y,
+        &Collider::capsule(radius, length),
+        feet + Vec3::Y * (0.3 + radius + length / 2.0),
         Quat::IDENTITY,
         velocity,
         Duration::from_secs_f32(dt),
@@ -385,6 +566,7 @@ fn doors(
     player.at_exit = false;
     match &player.inside {
         Some(i) => player.at_exit = pos.distance(i.entry) < 2.0,
+        None if player.vehicle != Vehicle::Foot => {}
         None => {
             player.near = scene
                 .pois
@@ -400,7 +582,11 @@ fn doors(
         }
     }
     let visiting = session.screen == Screen::Visit;
-    if visiting && !egui.wants_any_keyboard_input() && keys.just_pressed(KeyCode::KeyE) {
+    if visiting
+        && !player.map_open
+        && !egui.wants_any_keyboard_input()
+        && keys.just_pressed(KeyCode::KeyE)
+    {
         if player.at_exit {
             player.pending = Some(Travel::Exit);
         } else if let Some(p) = &player.near {
@@ -494,6 +680,7 @@ fn doors(
             player.yaw = (-s[0]).atan2(-s[2]);
             player.pitch = 0.05;
             player.first_person = true;
+            player.vehicle = Vehicle::Foot;
             player.inside = Some(Inside {
                 poi_id: id,
                 back,
@@ -513,8 +700,11 @@ fn camera(
     let Ok((mut t, mut fog)) = cam.single_mut() else {
         return;
     };
+    let flying = player.vehicle == Vehicle::Heli;
     let (start, end) = if player.inside.is_some() {
         (500.0, 900.0)
+    } else if flying {
+        (700.0, 3000.0)
     } else {
         (180.0, 1100.0)
     };
@@ -529,6 +719,8 @@ fn camera(
     let back = rotation * Vec3::Z;
     let mut distance = if player.first_person {
         0.0
+    } else if flying {
+        player.distance * 2.0
     } else {
         player.distance
     };
@@ -574,7 +766,13 @@ mod tests {
             .run_system_once(|mover: MoveAndSlide| {
                 let mut p = Vec3::ZERO;
                 for _ in 0..200 {
-                    p = walk(&mover, p, Vec3::new(1.0, 0.0, -4.0), 1.0 / 60.0);
+                    p = walk(
+                        &mover,
+                        p,
+                        Vec3::new(1.0, 0.0, -4.0),
+                        1.0 / 60.0,
+                        Vehicle::Foot.radius(),
+                    );
                 }
                 p
             })

@@ -26,7 +26,7 @@ Flux : Claude Desktop ⇄ (stdio) `gmt-mcp` ⇄ (socket unix, JSON 1 ligne) `gmt
 
 Pipeline : `terrain → buildings → roads → vegetation → furniture → pois`, chaque couche relançable seule.
 
-Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<projet>/{project.json, sources/, chunks/<couche>/*.glb, layers/*.json, overrides.json, props.json, interiors/, journal.jsonl}`.
+Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<projet>/{project.json, sources/, chunks/<couche>/*.glb, layers/*.json, overrides.json, props.json, markers.json, interiors/, journal.jsonl}`.
 
 ## Décisions
 - **walkers 0.62** (pas 0.68) : seule ligne compatible avec egui 0.36 de `bevy_egui 0.43`.
@@ -47,6 +47,8 @@ Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<p
 - Captures MCP rendues **hors écran** (JPEG 1280×800) : une fenêtre réduite donnait une image noire. L'UI n'y figure pas, les enseignes sont listées dans `nearby_labels`.
 - Génération : réponse « en cours » après 40 s (les clients MCP abandonnent vers 60 s), suite via `get_project_state`.
 - Assets Blender : `<projet>/blender/{street_lamp,bench,tree}.glb`, sinon `~/GenerateMyTown/assets/`.
+- Visite : `Vehicle` {à pied, voiture, hélico} est un mode du `Player` (V), pas un corps physique : même `walk()` avec un rayon plus grand, conduite arcade sans inertie. Modèles en boîtes (`spawn_vehicles`).
+- Plan de visite (M) : dessiné depuis `SceneData` (pas de tuiles), un clic pose un repère (`markers.json`, mètres locaux).
 
 ## Mesures (M5)
 - Bâtiments détaillés : 0,25 km² = 0,92 M triangles, 1 km² = 2,15 M (chunks 285 Mo). Visite : 60 à 160 images/s selon le lancement (variation non expliquée, indépendante de la taille). 1 km² : environ 2 s de régénération avec les sources en cache (les 48 s d’origine étaient surtout des téléchargements). Matériau `stone` imposé = pas de volets. 9,9 km² (Vitré, 8 029 bâtiments) : 3 min, 1 Go de chunks, 1,9 Go de mémoire, 60 images/s, tout chargé d’un coup (pas de streaming : à revoir pour une zone de 10 km² très dense).
@@ -78,6 +80,7 @@ Test du bac à sable (Blender requis) : `cargo test -p gmt-core sandbox -- --ign
 - [x] 7. Intérieurs
 - [x] 8. Blender
 - [x] 9. LOD, polish, packaging (`scripts/bundle.sh`)
+- [x] 10. Voiture, hélico, plan et repères en visite (clavier/souris non testés à la main)
 
 ## Reste possible
 Overture, extraits PBF, Windows/Linux, signature du .app, toits complexes, façades/personnage générés par Blender.

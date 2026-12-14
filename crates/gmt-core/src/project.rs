@@ -23,6 +23,14 @@ pub struct Project {
     pub meta: Meta,
 }
 
+/// Repère posé par l'utilisateur, en mètres locaux (x = est, z = sud).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Marker {
+    pub name: String,
+    pub x: f32,
+    pub z: f32,
+}
+
 /// Nom de dossier sûr : pas de séparateur ni de chemin relatif.
 pub fn slug(name: &str) -> String {
     let s: String = name
@@ -146,6 +154,29 @@ impl Project {
         Ok(all.len())
     }
 
+    pub fn markers(&self) -> anyhow::Result<Vec<Marker>> {
+        self.read_or_default("markers.json")
+    }
+
+    /// Ajoute un repère nommé « Repère n » et renvoie la liste.
+    pub fn add_marker(&self, x: f32, z: f32) -> anyhow::Result<Vec<Marker>> {
+        let mut all = self.markers()?;
+        let name = (1..)
+            .map(|n| format!("Repère {n}"))
+            .find(|name| all.iter().all(|m| &m.name != name))
+            .unwrap_or_default();
+        all.push(Marker { name, x, z });
+        write_json(&self.path("markers.json"), &all)?;
+        Ok(all)
+    }
+
+    pub fn remove_marker(&self, name: &str) -> anyhow::Result<Vec<Marker>> {
+        let mut all = self.markers()?;
+        all.retain(|m| m.name != name);
+        write_json(&self.path("markers.json"), &all)?;
+        Ok(all)
+    }
+
     pub fn landmarks(&self) -> anyhow::Result<BTreeMap<String, Landmark>> {
         self.read_or_default("landmarks.json")
     }
@@ -213,6 +244,30 @@ mod tests {
         assert_eq!(slug("../../etc"), "______etc");
         assert_eq!(slug("  "), "zone");
         assert_eq!(slug("Vitré centre"), "Vitré_centre");
+    }
+
+    #[test]
+    fn markers_are_saved_and_never_clobbered() {
+        let root = std::env::temp_dir().join(format!("gmt-mark-{}", std::process::id()));
+        let b = BBox {
+            south: 48.0,
+            west: 1.0,
+            north: 48.01,
+            east: 1.01,
+        };
+        let p = Project::create(&root, "m", b).unwrap();
+        p.add_marker(1.0, 2.0).unwrap();
+        p.add_marker(3.0, 4.0).unwrap();
+        p.remove_marker("Repère 1").unwrap();
+        let all = p.add_marker(5.0, 6.0).unwrap();
+        assert_eq!(all, p.markers().unwrap());
+        assert_eq!(
+            all.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["Repère 2", "Repère 1"]
+        );
+        std::fs::write(p.path("markers.json"), "abîmé").unwrap();
+        assert!(p.add_marker(0.0, 0.0).is_err(), "fichier illisible écrasé");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use gmt_core::ipc::Layer;
 use gmt_core::layers::{CHUNK, Poi};
 use gmt_core::pipeline::{self, layer_name};
+use gmt_core::project::Marker;
 
 pub struct WorldPlugin;
 
@@ -29,6 +30,7 @@ pub struct SceneData {
     pub roads: Vec<Vec<[f32; 2]>>,
     pub buildings: Vec<Vec<[f32; 2]>>,
     pub pois: Vec<Poi>,
+    pub markers: Vec<Marker>,
     /// Change à chaque projet : sert à replacer le joueur.
     pub project: String,
 }
@@ -179,6 +181,10 @@ fn scene_data(project: &gmt_core::project::Project) -> SceneData {
     let mut data = SceneData {
         half: [w as f32 / 2.0, h as f32 / 2.0],
         pois: pipeline::pois(project).unwrap_or_default(),
+        markers: project.markers().unwrap_or_else(|e| {
+            warn!("repères ignorés : {e:#}");
+            Vec::new()
+        }),
         project: project.meta.name.clone(),
         ..default()
     };
