@@ -449,7 +449,11 @@ struct TilesSlot(Option<HttpTiles>);
 
 fn claude_config() -> String {
     let exe = std::env::current_exe()
-        .map(|p| p.with_file_name("gmt-mcp").display().to_string())
+        .map(|p| {
+            p.with_file_name(format!("gmt-mcp{}", std::env::consts::EXE_SUFFIX))
+                .display()
+                .to_string()
+        })
         .unwrap_or_else(|_| "gmt-mcp".into());
     let v = serde_json::json!({ "mcpServers": { "generate-my-town": { "command": exe } } });
     serde_json::to_string_pretty(&v).unwrap_or_default()

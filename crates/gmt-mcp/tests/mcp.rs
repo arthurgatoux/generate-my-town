@@ -2,8 +2,11 @@
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixListener;
 use std::process::{Command, Stdio};
+#[cfg(windows)]
+use uds_windows::UnixListener;
 
 struct Client {
     child: std::process::Child,

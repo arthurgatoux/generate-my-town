@@ -1,4 +1,4 @@
-//! Protocole local app ⇄ serveur MCP : une requête JSON par ligne, sur socket unix.
+//! Protocole local app ⇄ serveur MCP : une requête JSON par ligne, sur socket unix (AF_UNIX aussi sous Windows 10+).
 
 use crate::buildings::BuildingOverride;
 use crate::geo::BBox;
@@ -9,10 +9,12 @@ use crate::style::{Preset, StylePack};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -246,7 +248,12 @@ pub fn listen() -> anyhow::Result<UnixListener> {
     );
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    // Windows : le dossier du profil est déjà réservé à l'utilisateur.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
     Ok(listener)
 }
 

@@ -12,7 +12,7 @@ pub fn find(cfg: &Config) -> Option<PathBuf> {
     let from_path = std::env::var_os("PATH")
         .into_iter()
         .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
-        .map(|d| d.join("blender"));
+        .map(|d| d.join(format!("blender{}", std::env::consts::EXE_SUFFIX)));
     cfg.blender_path
         .clone()
         .into_iter()
@@ -48,7 +48,9 @@ fn profile(blender: &Path, work: &Path) -> String {
 /// Exécute `script` avec `work` comme seul dossier modifiable ; renvoie la fin du journal.
 pub fn run(blender: &Path, script: &str, work: &Path, timeout: Duration) -> anyhow::Result<String> {
     if !cfg!(target_os = "macos") {
-        bail!("run_blender_script n'est pris en charge que sur macOS (bac à sable requis)");
+        bail!(
+            "run_blender_script n'est pris en charge que sur macOS (bac à sable `sandbox-exec` requis ; Linux et Windows : pas de bac à sable équivalent)"
+        );
     }
     std::fs::create_dir_all(work.join("tmp"))?;
     let work = work.canonicalize()?;

@@ -32,7 +32,7 @@ impl Default for Config {
 const TEMPLATE: &str = r#"# Generate My Town - configuration locale (ne pas partager)
 # google_api_key = ""      # Street View Static API
 # mapillary_token = ""     # https://www.mapillary.com/dashboard/developers
-# blender_path = "/Applications/Blender.app/Contents/MacOS/Blender"
+# blender_path = "/Applications/Blender.app/Contents/MacOS/Blender"  # macOS seulement
 # claude_path = "/Users/vous/.local/bin/claude"  # auto-détecté
 max_area_km2 = 10
 lidar_download = false     # nuages USGS 3DEP (lourds)

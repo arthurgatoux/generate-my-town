@@ -13,7 +13,7 @@ App desktop Rust 100 % locale : carte du monde → sélection d'une zone → vil
 - Tests : `cargo test --workspace`
 - Lint : `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings`
 - Pipeline sans UI : `cargo run -p gmt-core --release --example pipeline -- <projet> <sud> <ouest> <nord> <est>`
-- Bundle macOS : `scripts/bundle.sh`
+- Bundle macOS : `scripts/bundle.sh` (Linux/Windows : copier `gmt-app` + `gmt-mcp` côte à côte ; paquets Linux dans `.github/workflows/ci.yml`)
 
 ## Architecture
 | Crate | Rôle |
@@ -31,7 +31,7 @@ Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<p
 ## Décisions
 - **walkers 0.62** (pas 0.68) : seule ligne compatible avec egui 0.36 de `bevy_egui 0.43`.
 - **avian3d** (pas rapier) : natif ECS, compatible Bevy 0.20, colliders trimesh directs, `MoveAndSlide` pour le personnage.
-- **IPC = socket unix 0600** (pas de TCP) : rien sur le réseau, pas de jeton. Windows non supporté.
+- **IPC = socket unix 0600** (pas de TCP) : rien sur le réseau, pas de jeton. Windows : AF_UNIX via `uds_windows` (même API que `std`), pas de chmod.
 - Meshes à couleurs par sommet, un seul matériau : low-poly et peu de draw calls.
 - Repère local : mètres, x = est, z = sud, y = altitude − altitude min.
 - Images Street View : mémoire uniquement (TTL court), jamais sur disque.
@@ -82,5 +82,9 @@ Test du bac à sable (Blender requis) : `cargo test -p gmt-core sandbox -- --ign
 - [x] 9. LOD, polish, packaging (`scripts/bundle.sh`)
 - [x] 10. Voiture, hélico, plan et repères en visite (clavier/souris non testés à la main)
 
+## Multiplateforme
+- CI : macOS + Linux + Windows. Linux/Windows jamais lancés à la main (compilation seule). `run_blender_script` reste macOS (`sandbox-exec`), refusé ailleurs.
+- Exécutables : `EXE_SUFFIX` pour `gmt-mcp`, `claude(.exe/.cmd)`, `blender(.exe)` ; `windows_subsystem = "windows"` en release pour `gmt-app` seulement.
+
 ## Reste possible
-Overture, extraits PBF, Windows/Linux, signature du .app, toits complexes, façades/personnage générés par Blender.
+Overture, extraits PBF, bac à sable Blender Linux (bwrap) / Windows, signature du .app, toits complexes, façades/personnage générés par Blender.

@@ -1,6 +1,6 @@
 # Generate My Town
 
-Carte du monde → zone → ville 3D visitable, pilotée par Claude Desktop (MCP). macOS. Aucun LLM embarqué.
+Carte du monde → zone → ville 3D visitable, pilotée par Claude Desktop (MCP). macOS, Linux, Windows 10+. Aucun LLM embarqué.
 
 ## Lancer
 ```sh
@@ -55,7 +55,8 @@ LAS/LAZ déposés dans `<projet>/sources/lidar/`. Hors ligne une fois la zone t�
 Licences : [LICENSES-DATA.md](LICENSES-DATA.md).
 
 ## Limites
-- macOS seulement (socket unix, `sandbox-exec`).
+- Linux/Windows : compilés en CI, jamais lancés à la main. Linux : paquets `libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev` (Debian/Ubuntu). Pas de bundle (`scripts/bundle.sh` = macOS) : copier `gmt-app` et `gmt-mcp` côte à côte.
+- `run_blender_script` : macOS seulement (bac à sable `sandbox-exec`).
 - Overture Maps et extraits PBF non pris en charge.
 - Nuages IGN LiDAR HD non téléchargés automatiquement (le raster de hauteurs l'est) ; LAS en pieds (State Plane) non géré.
 - Toits à pans seulement sur les emprises à peu près rectangulaires, sinon plats.

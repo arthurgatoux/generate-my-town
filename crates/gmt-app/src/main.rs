@@ -1,4 +1,5 @@
 //! Generate My Town : application desktop (carte, génération, visite).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod autopilot;
 mod hud;

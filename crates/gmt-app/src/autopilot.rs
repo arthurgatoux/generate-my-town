@@ -58,16 +58,20 @@ Termine par une phrase courte listant ce que tu as modélisé."
 
 /// Claude Code, cherché aux emplacements habituels : une app lancée du Finder a un PATH réduit.
 pub fn find(cfg: &Config) -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let home = std::env::home_dir().unwrap_or_default();
+    // Windows : `claude.exe` (installeur natif) ou `claude.cmd` (npm).
+    let names = ["claude", "claude.exe", "claude.cmd"];
     let path = std::env::var_os("PATH")
         .into_iter()
         .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
-        .map(|d| d.join("claude"));
+        .flat_map(|d| names.map(|n| d.join(n)));
     cfg.claude_path
         .clone()
         .into_iter()
         .chain([
             home.join(".local/bin/claude"),
+            home.join(".local/bin/claude.exe"),
+            home.join("AppData/Roaming/npm/claude.cmd"),
             PathBuf::from("/opt/homebrew/bin/claude"),
             PathBuf::from("/usr/local/bin/claude"),
         ])
@@ -134,7 +138,8 @@ impl Drop for Run {
 
 impl Run {
     pub fn start(claude: PathBuf, project: &Project) -> anyhow::Result<Run> {
-        let mcp = std::env::current_exe()?.with_file_name("gmt-mcp");
+        let mcp = std::env::current_exe()?
+            .with_file_name(format!("gmt-mcp{}", std::env::consts::EXE_SUFFIX));
         anyhow::ensure!(mcp.is_file(), "gmt-mcp introuvable à côté de l'application");
         let env = std::env::var("GMT_HOME")
             .map(|h| json!({ "GMT_HOME": h }))

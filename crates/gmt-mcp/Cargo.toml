@@ -12,3 +12,6 @@ schemars.workspace = true
 anyhow.workspace = true
 rmcp = { version = "3.13", features = ["transport-io"] }
 tokio = { version = "1.54.2", features = ["rt", "macros"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+uds_windows = "1"
