@@ -49,7 +49,7 @@ fn profile(blender: &Path, work: &Path) -> String {
 pub fn run(blender: &Path, script: &str, work: &Path, timeout: Duration) -> anyhow::Result<String> {
     if !cfg!(target_os = "macos") {
         bail!(
-            "run_blender_script n'est pris en charge que sur macOS (bac à sable `sandbox-exec` requis ; Linux et Windows : pas de bac à sable équivalent)"
+            "run_blender_script is only supported on macOS (needs the `sandbox-exec` sandbox; no equivalent sandbox on Linux or Windows)"
         );
     }
     std::fs::create_dir_all(work.join("tmp"))?;
@@ -89,7 +89,7 @@ pub fn run(blender: &Path, script: &str, work: &Path, timeout: Duration) -> anyh
         if start.elapsed() > timeout {
             child.kill()?;
             child.wait()?;
-            bail!("Blender arrêté après {} s", timeout.as_secs());
+            bail!("Blender stopped after {} s", timeout.as_secs());
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -98,7 +98,7 @@ pub fn run(blender: &Path, script: &str, work: &Path, timeout: Duration) -> anyh
         .chars()
         .skip(text.chars().count().saturating_sub(4000))
         .collect();
-    anyhow::ensure!(status.success(), "Blender a échoué ({status}) :\n{tail}");
+    anyhow::ensure!(status.success(), "Blender failed ({status}):\n{tail}");
     Ok(tail)
 }
 

@@ -66,7 +66,7 @@ impl Default for MapUi {
             selecting: false,
             anchor: None,
             selection: None,
-            name: "ma-ville".into(),
+            name: "my-town".into(),
             projects: None,
             deleting: None,
             claude_found: config::Config::load()
@@ -128,9 +128,9 @@ fn map_screen(
     {
         state.search = None;
         match result {
-            Ok(places) if places.is_empty() => session.notify("Aucun lieu trouvé"),
+            Ok(places) if places.is_empty() => session.notify("No place found"),
             Ok(places) => state.results = places,
-            Err(e) => session.notify(format!("Recherche impossible : {e}")),
+            Err(e) => session.notify(format!("Search failed: {e}")),
         }
     }
     if state.projects.is_none() {
@@ -155,12 +155,12 @@ fn map_screen(
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(8.0);
                 ui.heading("Generate My Town");
-                ui.weak("Choisissez un lieu, tracez une zone, visitez-la en 3D.");
+                ui.weak("Pick a place, draw an area, visit it in 3D.");
                 ui.separator();
 
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut state.query)
-                        .hint_text("Rechercher un lieu (Entrée)")
+                        .hint_text("Search for a place (Enter)")
                         .desired_width(f32::INFINITY),
                 );
                 if field.lost_focus()
@@ -192,9 +192,9 @@ fn map_screen(
 
                 ui.separator();
                 let label = if state.selecting {
-                    "Glissez sur la carte… (Échap)"
+                    "Drag on the map… (Esc)"
                 } else {
-                    "Sélectionner une zone"
+                    "Select an area"
                 };
                 // Action principale de l'écran : pleine largeur, couleur d'accent.
                 let main = ui.add_sized(
@@ -217,7 +217,7 @@ fn map_screen(
                     state.selecting = false;
                 }
                 // Alternative clavier à la souris : zone autour du centre de la carte.
-                if ui.button("Zone de 500 m au centre de la carte").clicked() {
+                if ui.button("500 m area at the map centre").clicked() {
                     let c = state
                         .memory
                         .detached()
@@ -236,14 +236,14 @@ fn map_screen(
                 if state.claude_found {
                     let mut auto = session.auto_claude;
                     if ui
-                        .checkbox(&mut auto, "Monuments modélisés par Claude après génération")
-                        .on_hover_text("Lance Claude Code : consomme votre quota Claude.")
+                        .checkbox(&mut auto, "Landmarks modelled by Claude after generation")
+                        .on_hover_text("Runs Claude Code: uses your Claude quota.")
                         .changed()
                     {
                         session.set_auto_claude(auto);
                     }
                 } else {
-                    ui.weak("Claude Code non détecté : monuments non modélisés");
+                    ui.weak("Claude Code not detected: landmarks will not be modelled");
                 }
                 if let Some(b) = state.selection {
                     let max = session.config.max_area_km2;
@@ -253,7 +253,7 @@ fn map_screen(
                         b.area_km2()
                     ));
                     ui.horizontal(|ui| {
-                        ui.label("Projet");
+                        ui.label("Project");
                         ui.add(egui::TextEdit::singleline(&mut state.name).desired_width(200.0));
                     });
                     let check = b.validate(max);
@@ -262,7 +262,7 @@ fn map_screen(
                     }
                     let can = check.is_ok() && session.job.is_none();
                     if ui
-                        .add_enabled(can, egui::Button::new("Générer la ville en 3D"))
+                        .add_enabled(can, egui::Button::new("Generate the 3D city"))
                         .clicked()
                     {
                         let name = state.name.clone();
@@ -280,18 +280,18 @@ fn map_screen(
                     ui.separator();
                     let name = p.meta.name.clone();
                     let ready = !gmt_core::pipeline::generated_layers(p).is_empty();
-                    ui.label(format!("Projet ouvert : {name}"));
+                    ui.label(format!("Open project: {name}"));
                     if let Ok(style) = p.style() {
-                        ui.weak(format!("Architecture : {}", style.name));
+                        ui.weak(format!("Architecture: {}", style.name));
                     }
                     if ui
-                        .add_enabled(ready, egui::Button::new("▶ Visiter"))
+                        .add_enabled(ready, egui::Button::new("▶ Visit"))
                         .clicked()
                     {
                         session.screen = Screen::Visit;
                     }
                     if ui
-                        .add_enabled(session.job.is_none(), egui::Button::new("Régénérer"))
+                        .add_enabled(session.job.is_none(), egui::Button::new("Regenerate"))
                         .clicked()
                     {
                         session.generate_from_ui();
@@ -300,7 +300,7 @@ fn map_screen(
 
                 if !projects.is_empty() {
                     ui.separator();
-                    ui.label("Mes projets");
+                    ui.label("My projects");
                     for p in projects {
                         let name = p.meta.name.clone();
                         let (open, delete) = ui
@@ -309,7 +309,7 @@ fn map_screen(
                                 let delete = ui
                                     .add_enabled(
                                         session.job.is_none(),
-                                        egui::Button::new("Supprimer").small(),
+                                        egui::Button::new("Delete").small(),
                                     )
                                     .clicked();
                                 (open, delete)
@@ -322,16 +322,16 @@ fn map_screen(
                             ui.colored_label(
                                 ACCENT,
                                 format!(
-                                    "Supprimer « {name} » et toutes ses données ? Irréversible."
+                                    "Delete \"{name}\" and all its data? This cannot be undone."
                                 ),
                             );
                             ui.horizontal(|ui| {
-                                if ui.button("Oui, supprimer").clicked() {
+                                if ui.button("Yes, delete").clicked() {
                                     session.delete(&p, &mut reload);
                                     state.deleting = None;
                                     state.projects = None;
                                 }
-                                if ui.button("Annuler").clicked() {
+                                if ui.button("Cancel").clicked() {
                                     state.deleting = None;
                                 }
                             });
@@ -350,22 +350,22 @@ fn map_screen(
                 ui.separator();
                 ui.add(
                     egui::Slider::new(&mut session.text_scale, 0.8..=1.6)
-                        .text("Taille du texte")
+                        .text("Text size")
                         .step_by(0.1),
                 );
                 if let Some(exe) = &state.blender {
                     let ready = session.project.is_some() && session.job.is_none();
                     if ui
-                        .add_enabled(ready, egui::Button::new("Assets détaillés (Blender)"))
-                        .on_disabled_hover_text("Ouvrir d'abord un projet")
+                        .add_enabled(ready, egui::Button::new("Detailed assets (Blender)"))
+                        .on_disabled_hover_text("Open a project first")
                         .clicked()
                     {
                         session.blender_assets(exe.clone());
                     }
                 } else {
-                    ui.weak("Blender non détecté (optionnel)");
+                    ui.weak("Blender not detected (optional)");
                 }
-                if ui.button("🔌 Connexion Claude MCP").clicked() {
+                if ui.button("🔌 Claude MCP connection").clicked() {
                     session.show_mcp = true;
                 }
             });
@@ -469,7 +469,7 @@ fn mcp_panel(
     }
     let ctx = contexts.ctx_mut()?;
     let mut open = true;
-    egui::Window::new("Connexion Claude MCP")
+    egui::Window::new("Claude MCP connection")
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -477,32 +477,32 @@ fn mcp_panel(
         .show(ctx, |ui| {
             ui.set_width(520.0);
             match &status.error {
-                Some(e) => ui.colored_label(ACCENT, format!("✖ Serveur local arrêté : {e}")),
-                None => ui.label("✔ L'application écoute (socket local, rien sur le réseau)."),
+                Some(e) => ui.colored_label(ACCENT, format!("✖ Local server stopped: {e}")),
+                None => ui.label("✔ The app is listening (local socket, nothing on the network)."),
             };
             match status.last {
                 Some(t) => ui.label(format!(
-                    "✔ Claude connecté : {} appels, dernier « {} » il y a {} s",
+                    "✔ Claude connected: {} calls, last \"{}\" {} s ago",
                     status.count,
                     status.last_tool,
                     t.elapsed().as_secs()
                 )),
-                None => ui.colored_label(MUTED, "… Aucun appel reçu de Claude pour l'instant."),
+                None => ui.colored_label(MUTED, "… No call received from Claude yet."),
             };
             ui.separator();
-            ui.label("1. Compiler : cargo build --release");
-            ui.label("2. Claude Desktop > Réglages > Développeur > Modifier la config");
-            ui.label("3. Coller ceci dans claude_desktop_config.json :");
+            ui.label("1. Build: cargo build --release");
+            ui.label("2. Claude Desktop > Settings > Developer > Edit Config");
+            ui.label("3. Paste this into claude_desktop_config.json:");
             let mut json = claude_config();
             ui.add(
                 egui::TextEdit::multiline(&mut json)
                     .font(egui::TextStyle::Monospace)
                     .desired_width(f32::INFINITY),
             );
-            if ui.button("Copier").clicked() {
+            if ui.button("Copy").clicked() {
                 ui.ctx().copy_text(json);
             }
-            ui.label("4. Quitter puis relancer Claude Desktop, garder cette app ouverte.");
+            ui.label("4. Quit and relaunch Claude Desktop, and keep this app open.");
         });
     session.show_mcp = open;
     Ok(())

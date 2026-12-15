@@ -79,7 +79,7 @@ impl Project {
         if let Ok(old) = Self::open(&dir) {
             anyhow::ensure!(
                 old.meta.bbox == bbox,
-                "le projet « {name} » existe déjà avec une autre zone : choisir un autre nom"
+                "project \"{name}\" already exists with a different area: choose another name"
             );
             return Ok(old);
         }
@@ -162,7 +162,7 @@ impl Project {
     pub fn add_marker(&self, x: f32, z: f32) -> anyhow::Result<Vec<Marker>> {
         let mut all = self.markers()?;
         let name = (1..)
-            .map(|n| format!("Repère {n}"))
+            .map(|n| format!("Marker {n}"))
             .find(|name| all.iter().all(|m| &m.name != name))
             .unwrap_or_default();
         all.push(Marker { name, x, z });
@@ -258,12 +258,12 @@ mod tests {
         let p = Project::create(&root, "m", b).unwrap();
         p.add_marker(1.0, 2.0).unwrap();
         p.add_marker(3.0, 4.0).unwrap();
-        p.remove_marker("Repère 1").unwrap();
+        p.remove_marker("Marker 1").unwrap();
         let all = p.add_marker(5.0, 6.0).unwrap();
         assert_eq!(all, p.markers().unwrap());
         assert_eq!(
             all.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
-            ["Repère 2", "Repère 1"]
+            ["Marker 2", "Marker 1"]
         );
         std::fs::write(p.path("markers.json"), "abîmé").unwrap();
         assert!(p.add_marker(0.0, 0.0).is_err(), "fichier illisible écrasé");

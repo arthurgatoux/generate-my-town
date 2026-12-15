@@ -107,7 +107,7 @@ impl Session {
 
     pub fn delete(&mut self, project: &Project, reload: &mut MessageWriter<Reload>) {
         if self.job.is_some() {
-            return self.notify("Génération en cours : réessayer quand elle est finie");
+            return self.notify("Generation in progress: try again when it is done");
         }
         // Sinon il réécrirait dans le dossier effacé.
         if self
@@ -124,7 +124,7 @@ impl Session {
             self.project = None;
             reload.write(Reload(pipeline::LAYERS.to_vec()));
         }
-        self.notify(format!("Projet « {} » supprimé", project.meta.name));
+        self.notify(format!("Project \"{}\" deleted", project.meta.name));
     }
 
     pub fn create_project(
@@ -160,7 +160,7 @@ impl Session {
             self.claude = None;
         }
         if let Err(e) = autopilot::set_enabled(on) {
-            self.notify(format!("réglage non enregistré : {e}"));
+            self.notify(format!("Setting not saved: {e}"));
         }
     }
 
@@ -169,11 +169,11 @@ impl Session {
             return;
         };
         let Some(claude) = autopilot::find(&self.config) else {
-            return self.notify("Claude Code introuvable : monuments non modélisés");
+            return self.notify("Claude Code not found: landmarks will not be modelled");
         };
         match Run::start(claude, &project) {
             Ok(run) => self.claude = Some(run),
-            Err(e) => self.notify(format!("Claude non lancé : {e}")),
+            Err(e) => self.notify(format!("Claude not started: {e}")),
         }
     }
 
@@ -219,7 +219,7 @@ impl Session {
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if let Some(step) = before {
-                    progress("Blender : génération des assets…");
+                    progress("Blender: generating assets…");
                     step()?;
                 }
                 let mut all = serde_json::Map::new();
@@ -230,12 +230,12 @@ impl Session {
                 }
                 anyhow::Ok(serde_json::Value::Object(all))
             }))
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("erreur interne pendant la génération")));
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("internal error during generation")));
             let _ = tx.send(JobMsg::Done(result.map_err(|e| e.to_string())));
         });
         self.job = Some(Job {
             rx: Mutex::new(rx),
-            steps: vec!["Démarrage…".into()],
+            steps: vec!["Starting…".into()],
             project: name,
             layers,
             reply,
@@ -276,12 +276,12 @@ pub fn poll_job(mut session: ResMut<Session>, mut reload: MessageWriter<Reload>)
                             reload.write(Reload(layers));
                         }
                         session.last_job = Some("terminée".into());
-                        session.notify("Génération terminée");
+                        session.notify("Generation finished");
                         Response::data(stats)
                     }
                     Err(e) => {
                         session.last_job = Some(format!("échec : {e}"));
-                        session.notify(format!("Échec de la génération : {e}"));
+                        session.notify(format!("Generation failed: {e}"));
                         Response::error(e)
                     }
                 };
@@ -322,7 +322,7 @@ pub fn toasts(mut contexts: EguiContexts, mut session: ResMut<Session>) -> Resul
     let ctx = contexts.ctx_mut()?;
     let mut stop = false;
     if let Some(run) = &session.claude {
-        egui::Window::new("Claude modélise les monuments")
+        egui::Window::new("Claude is modelling the landmarks")
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0])
             .resizable(false)
             .collapsible(false)
@@ -332,14 +332,14 @@ pub fn toasts(mut contexts: EguiContexts, mut session: ResMut<Session>) -> Resul
                     ui.spinner();
                     ui.label(run.steps.last().map_or("", String::as_str));
                 });
-                stop = ui.button("Arrêter").clicked();
+                stop = ui.button("Stop").clicked();
             });
     }
     if stop {
         session.claude = None;
     }
     if let Some(job) = &session.job {
-        egui::Window::new("Génération en cours")
+        egui::Window::new("Generation in progress")
             .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
             .resizable(false)
             .collapsible(false)

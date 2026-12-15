@@ -76,7 +76,7 @@ pub fn ign(bbox: &BBox, layer: &str, step_m: f64) -> anyhow::Result<Grid> {
 fn decode_bil(data: &[u8], n: usize) -> anyhow::Result<Vec<f32>> {
     anyhow::ensure!(
         data.len() == n * 4,
-        "réponse IGN inattendue ({} octets)",
+        "unexpected IGN response ({} bytes)",
         data.len()
     );
     let mut v: Vec<f32> = data
@@ -88,7 +88,7 @@ fn decode_bil(data: &[u8], n: usize) -> anyhow::Result<Vec<f32>> {
     // -99999 = pas de donnée : on bouche avec la plus petite valeur valide.
     let valid = |x: &f32| x.is_finite() && *x > -500.0 && *x < 9000.0;
     let min = v.iter().copied().filter(valid).fold(f32::MAX, f32::min);
-    anyhow::ensure!(min != f32::MAX, "aucune donnée IGN sur cette zone");
+    anyhow::ensure!(min != f32::MAX, "no IGN data for this area");
     v.iter_mut().filter(|x| !valid(x)).for_each(|x| *x = min);
     Ok(v)
 }

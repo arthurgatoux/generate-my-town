@@ -29,13 +29,13 @@ impl Default for Config {
     }
 }
 
-const TEMPLATE: &str = r#"# Generate My Town - configuration locale (ne pas partager)
+const TEMPLATE: &str = r#"# Generate My Town - local configuration (do not share)
 # google_api_key = ""      # Street View Static API
 # mapillary_token = ""     # https://www.mapillary.com/dashboard/developers
-# blender_path = "/Applications/Blender.app/Contents/MacOS/Blender"  # macOS seulement
-# claude_path = "/Users/vous/.local/bin/claude"  # auto-détecté
+# blender_path = "/Applications/Blender.app/Contents/MacOS/Blender"  # macOS only
+# claude_path = "/Users/you/.local/bin/claude"  # auto-detected
 max_area_km2 = 10
-lidar_download = false     # nuages USGS 3DEP (lourds)
+lidar_download = false     # USGS 3DEP point clouds (heavy)
 "#;
 
 /// Racine des données (`GMT_HOME` pour les tests).
@@ -55,7 +55,7 @@ impl Config {
         }
         let text = std::fs::read_to_string(&path)?;
         toml::from_str(&text)
-            .map_err(|e| anyhow::anyhow!("{} illisible : {}", path.display(), e.message()))
+            .map_err(|e| anyhow::anyhow!("{} unreadable: {}", path.display(), e.message()))
     }
 }
 

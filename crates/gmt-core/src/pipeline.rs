@@ -79,7 +79,7 @@ fn load(p: &Project, refresh: bool, progress: &dyn Fn(&str)) -> anyhow::Result<C
     let query = osm::query(&bbox);
     let outdated = std::fs::read_to_string(&query_path).map_or(true, |q| q != query);
     if refresh || outdated || !osm_path.exists() {
-        progress("Téléchargement OpenStreetMap…");
+        progress("Downloading OpenStreetMap…");
         // Ne pas mettre en cache une réponse invalide.
         let fresh = osm::download(&bbox).and_then(|d| osm::parse(&d, &frame).map(|_| d));
         match fresh {
@@ -89,7 +89,7 @@ fn load(p: &Project, refresh: bool, progress: &dyn Fn(&str)) -> anyhow::Result<C
             }
             // Hors ligne : l'ancien cache reste utilisable.
             Err(e) if !refresh && osm_path.exists() => {
-                progress(&format!("OpenStreetMap indisponible, cache conservé : {e}"));
+                progress(&format!("OpenStreetMap unavailable, keeping cache: {e}"));
             }
             Err(e) => return Err(e),
         }
@@ -98,7 +98,7 @@ fn load(p: &Project, refresh: bool, progress: &dyn Fn(&str)) -> anyhow::Result<C
 
     let dem_path = p.path("sources/dem.json");
     if refresh || !dem_path.exists() {
-        progress("Téléchargement de l'élévation…");
+        progress("Downloading elevation…");
         let cache = config::home().join("tiles/dem");
         let grid = bbox
             .in_france()
@@ -108,7 +108,7 @@ fn load(p: &Project, refresh: bool, progress: &dyn Fn(&str)) -> anyhow::Result<C
         match grid {
             Ok(g) => write_json(&dem_path, &g)?,
             // Pas de cache : un nouvel essai aura lieu à la prochaine génération.
-            Err(e) => progress(&format!("Élévation indisponible, terrain plat ({e})")),
+            Err(e) => progress(&format!("Elevation unavailable, flat terrain ({e})")),
         }
     }
     let dem: Grid = read_json(&dem_path).unwrap_or_else(|_| Grid::flat(bbox));
@@ -138,21 +138,21 @@ fn measured_heights(
     let dir = p.path("sources/lidar");
     let _ = std::fs::create_dir_all(&dir);
     if cfg.lidar_download && !bbox.in_france() && lidar::files(&dir).is_empty() {
-        progress("Téléchargement LiDAR USGS 3DEP (long)…");
+        progress("Downloading USGS 3DEP LiDAR (slow)…");
         if let Err(e) = lidar::download_usgs(&bbox, &dir) {
-            progress(&format!("LiDAR USGS indisponible : {e}"));
+            progress(&format!("USGS LiDAR unavailable: {e}"));
         }
     }
     let mut out = HashMap::new();
     if bbox.in_france() {
         let path = p.path("sources/mnh.json");
         if refresh || !path.exists() {
-            progress("Téléchargement des hauteurs LiDAR HD (IGN)…");
+            progress("Downloading LiDAR HD heights (IGN)…");
             match elevation::ign(&bbox, elevation::IGN_MNH, 1.0) {
                 Ok(g) => {
                     let _ = write_json(&path, &g);
                 }
-                Err(e) => progress(&format!("LiDAR HD indisponible : {e}")),
+                Err(e) => progress(&format!("LiDAR HD unavailable: {e}")),
             }
         }
         if let Ok(mnh) = read_json::<Grid>(&path) {
@@ -161,7 +161,7 @@ fn measured_heights(
     }
     match lidar::building_heights(&dir, &bbox, &ctx.osm.buildings) {
         Ok(h) => out.extend(h),
-        Err(e) => progress(&format!("Fichier LiDAR ignoré : {e}")),
+        Err(e) => progress(&format!("LiDAR file skipped: {e}")),
     }
     out
 }
@@ -426,7 +426,7 @@ pub fn generate(
     };
     let mut out = BTreeMap::new();
     for l in todo {
-        progress(&format!("Génération : {}…", layer_name(l)));
+        progress(&format!("Generating: {}…", layer_name(l)));
         out.insert(
             layer_name(l).to_owned(),
             build_layer(p, cfg, &ctx, l, refresh, progress)?,

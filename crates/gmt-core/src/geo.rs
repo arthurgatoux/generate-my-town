@@ -26,14 +26,14 @@ impl BBox {
             && self.west < self.east;
         anyhow::ensure!(
             ok,
-            "bbox invalide : attendu south<north, west<east en degrés WGS84"
+            "invalid bbox: expected south<north, west<east in WGS84 degrees"
         );
         let km2 = self.area_km2();
         anyhow::ensure!(
             km2 <= max_km2,
-            "zone trop grande : {km2:.2} km² (max {max_km2} km², voir max_area_km2 dans config.toml)"
+            "area too large: {km2:.2} km² (max {max_km2} km², see max_area_km2 in config.toml)"
         );
-        anyhow::ensure!(km2 >= 0.0004, "zone trop petite (min 20 m × 20 m)");
+        anyhow::ensure!(km2 >= 0.0004, "area too small (min 20 m × 20 m)");
         Ok(())
     }
 

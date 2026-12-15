@@ -162,7 +162,11 @@ fn spawn_chunk(
             "base"
                 if matches!(
                     layer,
-                    Layer::Terrain | Layer::Buildings | Layer::Vegetation | Layer::Furniture
+                    Layer::Terrain
+                        | Layer::Roads
+                        | Layer::Buildings
+                        | Layer::Vegetation
+                        | Layer::Furniture
                 ) =>
             {
                 if let Some(c) = collider(&mesh, origin) {

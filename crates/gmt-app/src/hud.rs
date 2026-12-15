@@ -91,22 +91,22 @@ pub fn ui(
         .show(&ctx, |ui| {
             egui::Frame::window(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("Retour à la carte").clicked() {
+                    if ui.button("Back to map").clicked() {
                         session.screen = Screen::Map;
                     }
                     if ui.button("Claude MCP").clicked() {
                         session.show_mcp = true;
                     }
-                    if ui.button("Plan et repères (M)").clicked() {
+                    if ui.button("Plan and markers (M)").clicked() {
                         player.map_open = !player.map_open;
                     }
                 });
                 ui.add_enabled_ui(player.inside().is_none(), |ui| {
                     ui.horizontal(|ui| {
                         let mut vehicle = player.vehicle;
-                        ui.selectable_value(&mut vehicle, Vehicle::Foot, "À pied");
-                        ui.selectable_value(&mut vehicle, Vehicle::Car, "Voiture");
-                        ui.selectable_value(&mut vehicle, Vehicle::Heli, "Hélico");
+                        ui.selectable_value(&mut vehicle, Vehicle::Foot, "On foot");
+                        ui.selectable_value(&mut vehicle, Vehicle::Car, "Car");
+                        ui.selectable_value(&mut vehicle, Vehicle::Heli, "Helicopter");
                         player.vehicle = vehicle;
                     });
                 });
@@ -119,19 +119,19 @@ pub fn ui(
                         .add(
                             egui::Slider::new(&mut hours, 0.0..=23.99)
                                 .show_value(false)
-                                .text("heure"),
+                                .text("time"),
                         )
                         .changed()
                     {
                         session.time = hours;
                     }
                 });
-                ui.checkbox(&mut session.time_flows, "Cycle jour/nuit");
-                ui.weak("ZQSD/WASD · Maj : vite · C : vue · V : véhicule");
+                ui.checkbox(&mut session.time_flows, "Day/night cycle");
+                ui.weak("WASD/ZQSD · Shift: run · C: camera · V: vehicle");
                 ui.weak(match player.vehicle {
-                    Vehicle::Foot => "Espace : sauter · E : porte",
-                    Vehicle::Car => "Gauche/droite : tourner",
-                    Vehicle::Heli => "Espace : monter · X : descendre",
+                    Vehicle::Foot => "Space: jump · E: door",
+                    Vehicle::Car => "Left/right: steer",
+                    Vehicle::Heli => "Space: up · X: down",
                 });
                 ui.weak("© OpenStreetMap (ODbL) · IGN · Copernicus");
             });
@@ -152,12 +152,12 @@ pub fn ui(
     }
 
     let prompt = if player.at_exit {
-        Some("E — Sortir".to_owned())
+        Some("E — Exit".to_owned())
     } else {
         player
             .near
             .as_ref()
-            .map(|p| format!("E — Entrer : {}", p.name))
+            .map(|p| format!("E — Enter: {}", p.name))
     };
     if let Some(prompt) = prompt {
         egui::Area::new("prompt".into())
@@ -274,7 +274,7 @@ fn full_map(
     let scale = (room.x / (2.0 * hx)).min(room.y / (2.0 * hz)).max(0.01);
     let mut open = true;
     let mut change = None;
-    egui::Window::new("Plan et repères")
+    egui::Window::new("Plan and markers")
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -302,8 +302,8 @@ fn full_map(
                 }
                 ui.vertical(|ui| {
                     ui.set_width(240.0);
-                    ui.weak("Cliquez sur le plan pour poser un repère.");
-                    if ui.button("Repère à ma position").clicked() {
+                    ui.weak("Click the plan to place a marker.");
+                    if ui.button("Marker at my position").clicked() {
                         // À l'intérieur d'un bâtiment, x/z restent ceux de sa porte.
                         change = Some(project.add_marker(player.pos.x, player.pos.z));
                     }
@@ -313,7 +313,7 @@ fn full_map(
                             for m in &scene.markers {
                                 ui.horizontal(|ui| {
                                     ui.label(&m.name);
-                                    if ui.button("Aller").clicked() {
+                                    if ui.button("Go").clicked() {
                                         // Arrivée par les airs : à pied ou en voiture, on est posé
                                         // au sol, dans la rue si le repère est sur un bâtiment.
                                         let mut to = [m.x, m.z];
@@ -331,7 +331,7 @@ fn full_map(
                                         player.travel(Travel::To(Vec3::new(to[0], y, to[1])));
                                         player.map_open = false;
                                     }
-                                    if ui.small_button("Supprimer").clicked() {
+                                    if ui.small_button("Delete").clicked() {
                                         change = Some(project.remove_marker(&m.name));
                                     }
                                 });
@@ -345,7 +345,7 @@ fn full_map(
     }
     match change {
         Some(Ok(markers)) => scene.markers = markers,
-        Some(Err(e)) => session.notify(format!("Repère non enregistré : {e:#}")),
+        Some(Err(e)) => session.notify(format!("Marker not saved: {e:#}")),
         None => {}
     }
 }

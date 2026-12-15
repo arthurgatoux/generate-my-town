@@ -1,4 +1,4 @@
-        ;      b. ,,,,,,,,,,,njbnnb, lw  """Génère les props urbains détaillés (lampadaire, banc, arbre) en GLB.
+"""Génère les props urbains détaillés (lampadaire, banc, arbre) en GLB.
 
 Lancé par l'app dans son bac à sable : écrit dans le dossier courant.
 Repère Blender Z-up ; l'export glTF convertit en Y-up.

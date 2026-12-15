@@ -783,4 +783,62 @@ mod tests {
         );
         assert!(end.x > 2.0, "doit glisser le long du mur : {end}");
     }
+
+    /// Les routes sont solides : un pont au-dessus d'une vallée porte le personnage.
+    #[test]
+    fn bridge_deck_is_solid() {
+        use gmt_core::{layers, osm};
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            bevy::asset::AssetPlugin::default(),
+            bevy::mesh::MeshPlugin,
+            PhysicsPlugins::default(),
+        ));
+        app.finish();
+        let half = [60.0, 20.0];
+        let t = layers::Terrain::new(half, |p| if p[0].abs() < 10.0 { -10.0 } else { 0.0 });
+        let mut tags = osm::Tags::new();
+        tags.insert("highway".into(), "residential".into());
+        tags.insert("bridge".into(), "yes".into());
+        let data = osm::OsmData {
+            roads: vec![osm::Way {
+                tags,
+                pts: vec![[-40.0, 0.0], [40.0, 0.0]],
+            }],
+            ..Default::default()
+        };
+        let mut chunks = layers::Chunks::new();
+        layers::roads(&data, &t, half, &mut chunks);
+        // Même chemin que `spawn_chunk` : un collider par chunk, dans le repère du monde.
+        for c in chunks.values() {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                collider(&c.base, Vec3::ZERO).unwrap(),
+                Transform::default(),
+            ));
+        }
+        for _ in 0..3 {
+            app.update();
+        }
+        let y = app
+            .world_mut()
+            .run_system_once(|spatial: SpatialQuery| {
+                spatial
+                    .cast_ray(
+                        Vec3::new(0.0, 5.0, 0.0),
+                        Dir3::NEG_Y,
+                        50.0,
+                        true,
+                        &SpatialQueryFilter::default(),
+                    )
+                    .map(|h| 5.0 - h.distance)
+            })
+            .unwrap();
+        assert!(
+            y.is_some_and(|y| y > -0.5),
+            "le tablier doit porter : {y:?}"
+        );
+    }
 }

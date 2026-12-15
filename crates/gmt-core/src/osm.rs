@@ -130,7 +130,7 @@ pub fn download(b: &BBox) -> anyhow::Result<Vec<u8>> {
             Err(e) => last = e.to_string(),
         }
     }
-    anyhow::bail!("Overpass indisponible ({last}), réessayer dans une minute")
+    anyhow::bail!("Overpass unavailable ({last}), try again in a minute")
 }
 
 fn line(frame: &Frame, g: &[Option<LatLon>]) -> Vec<P2> {
@@ -178,7 +178,7 @@ fn stitch(mut parts: Vec<Vec<P2>>) -> Vec<Vec<P2>> {
 pub fn parse(data: &[u8], frame: &Frame) -> anyhow::Result<OsmData> {
     let raw: Raw = serde_json::from_slice(data)?;
     if let Some(r) = raw.remark.filter(|r| r.contains("error")) {
-        anyhow::bail!("Overpass a tronqué la réponse : {r}");
+        anyhow::bail!("Overpass truncated the response: {r}");
     }
     let mut out = OsmData::default();
     for e in raw.elements {

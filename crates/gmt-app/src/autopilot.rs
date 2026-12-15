@@ -95,17 +95,17 @@ fn parse(line: &str) -> Option<Event> {
                 .any(|s| s["name"] == SERVER && s["status"] != "failed");
             (!connected).then(|| Event::End {
                 ok: false,
-                text: "Claude n'arrive pas à joindre l'application".into(),
+                text: "Claude cannot reach the application".into(),
             })
         }
         "assistant" => v["message"]["content"].as_array()?.iter().find_map(|c| {
             let tool = c["name"].as_str()?.rsplit("__").next()?;
             let step = match tool {
-                "list_landmarks" => "Recherche des monuments…",
-                "get_building" => "Étude d'un bâtiment…",
-                "model_landmark" => "Modélisation d'un monument…",
-                "capture_screenshot" => "Vérification du rendu…",
-                _ => "Claude travaille…",
+                "list_landmarks" => "Looking for landmarks…",
+                "get_building" => "Studying a building…",
+                "model_landmark" => "Modelling a landmark…",
+                "capture_screenshot" => "Checking the render…",
+                _ => "Claude is working…",
             };
             Some(Event::Step(step.into()))
         }),
@@ -140,7 +140,7 @@ impl Run {
     pub fn start(claude: PathBuf, project: &Project) -> anyhow::Result<Run> {
         let mcp = std::env::current_exe()?
             .with_file_name(format!("gmt-mcp{}", std::env::consts::EXE_SUFFIX));
-        anyhow::ensure!(mcp.is_file(), "gmt-mcp introuvable à côté de l'application");
+        anyhow::ensure!(mcp.is_file(), "gmt-mcp not found next to the application");
         let env = std::env::var("GMT_HOME")
             .map(|h| json!({ "GMT_HOME": h }))
             .unwrap_or_else(|_| json!({}));
@@ -196,7 +196,7 @@ impl Run {
             if !ended {
                 let _ = tx.send(Event::End {
                     ok: false,
-                    text: "Claude s'est arrêté (connecté ? voir claude.log dans le projet)".into(),
+                    text: "Claude stopped (signed in? see claude.log in the project)".into(),
                 });
             }
         });
@@ -204,7 +204,7 @@ impl Run {
             child,
             rx: Mutex::new(rx),
             project: project.dir.clone(),
-            steps: vec!["Démarrage de Claude…".into()],
+            steps: vec!["Starting Claude…".into()],
             started: Instant::now(),
         })
     }
@@ -223,11 +223,11 @@ impl Run {
                         self.steps.push(s);
                     }
                 }
-                Event::End { ok: true, text } => return Some(format!("Claude a terminé. {text}")),
-                Event::End { ok: false, text } => return Some(format!("Échec de Claude : {text}")),
+                Event::End { ok: true, text } => return Some(format!("Claude finished. {text}")),
+                Event::End { ok: false, text } => return Some(format!("Claude failed: {text}")),
             }
         }
-        (self.started.elapsed() > TIMEOUT).then(|| "Claude arrêté après 20 minutes".into())
+        (self.started.elapsed() > TIMEOUT).then(|| "Claude stopped after 20 minutes".into())
     }
 }
 
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn stream_lines() {
         let step = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__generate-my-town__model_landmark"}]}}"#;
-        assert!(matches!(parse(step), Some(Event::Step(s)) if s.starts_with("Modélisation")));
+        assert!(matches!(parse(step), Some(Event::Step(s)) if s.starts_with("Modelling")));
         let failed = r#"{"type":"system","subtype":"init","mcp_servers":[{"name":"generate-my-town","status":"failed"}]}"#;
         assert!(matches!(parse(failed), Some(Event::End { ok: false, .. })));
         let over = r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true}"#;

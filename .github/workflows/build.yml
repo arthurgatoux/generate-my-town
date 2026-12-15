@@ -1,0 +1,41 @@
+name: Build
+# Exécutables prêts à télécharger (onglet Actions > run > Artifacts). Lancer à la main ou en poussant un tag v*.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bibliothèques Bevy (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p gmt-app -p gmt-mcp
+      - name: Assemblage
+        run: |
+          mkdir out
+          if [ "$RUNNER_OS" = macOS ]; then
+            scripts/bundle.sh
+            cp -R "dist/Generate My Town.app" out/
+          else
+            ext=""; [ "$RUNNER_OS" = Windows ] && ext=.exe
+            cp "target/release/gmt-app$ext" "target/release/gmt-mcp$ext" out/
+            cp LICENSES-DATA.md crates/gmt-app/src/character.LICENSE.txt out/
+          fi
+          ls -R out | head -30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generate-my-town-${{ runner.os }}
+          path: out
+          if-no-files-found: error

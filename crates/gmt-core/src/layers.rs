@@ -1,7 +1,7 @@
 //! Terrain, routes, végétation, mobilier et lieux d'intérêt.
 
 use crate::mesh::*;
-use crate::osm::{OsmData, P2, Tags};
+use crate::osm::{OsmData, P2, Tags, Way};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -169,6 +169,23 @@ fn densify(pts: &[P2], step: f32) -> Vec<P2> {
     out
 }
 
+/// Hauteur du sol (ou du tablier) en un point décalé ; `f` = avancement 0..1 le long de la ligne.
+type Height<'a> = &'a dyn Fn(P2, f32) -> f32;
+
+/// Points espacés de `step` avec leur avancement 0..1 le long de la ligne.
+fn along(pts: &[P2], step: f32) -> Vec<(P2, f32)> {
+    let d = densify(pts, step);
+    let mut cum = vec![0.0];
+    for w in d.windows(2) {
+        cum.push(cum.last().unwrap() + dist(w[0], w[1]));
+    }
+    let total = cum.last().copied().unwrap_or(0.0).max(1e-6);
+    d.into_iter()
+        .zip(cum)
+        .map(|(p, c)| (p, c / total))
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ribbon(
     pts: &[P2],
@@ -176,13 +193,13 @@ fn ribbon(
     width: f32,
     lift: f32,
     color: Color,
-    t: &Terrain,
+    y: Height,
     half: [f32; 2],
     chunks: &mut Chunks,
 ) {
     let inside = |p: P2| p[0].abs() <= half[0] && p[1].abs() <= half[1];
-    for w in densify(pts, 2.0).windows(2) {
-        let (a, b) = (w[0], w[1]);
+    for w in along(pts, 2.0).windows(2) {
+        let ((a, fa), (b, fb)) = (w[0], w[1]);
         let len = dist(a, b);
         if len < 0.01 || !inside(a) || !inside(b) {
             continue;
@@ -194,16 +211,16 @@ fn ribbon(
             [a[0] - d[0] * 0.2, a[1] - d[1] * 0.2],
             [b[0] + d[0] * 0.2, b[1] + d[1] * 0.2],
         );
-        let v = |p: P2, s: f32| {
+        let v = |p: P2, f: f32, s: f32| {
             let q = [p[0] + n[0] * (offset + s), p[1] + n[1] * (offset + s)];
-            [q[0], t.height(q) + lift, q[1]]
+            [q[0], y(q, f) + lift, q[1]]
         };
         let h = width / 2.0;
-        let m = &mut chunk_at(chunks, w[0]).base;
+        let m = &mut chunk_at(chunks, w[0].0).base;
         // En deux bandes : suit mieux les dévers.
         for (s0, s1) in [(-h, 0.0), (0.0, h)] {
             m.quad(
-                [v(a, s0), v(b, s0), v(b, s1), v(a, s1)],
+                [v(a, fa, s0), v(b, fb, s0), v(b, fb, s1), v(a, fa, s1)],
                 [0., 1., 0.],
                 color,
             );
@@ -211,49 +228,168 @@ fn ribbon(
     }
 }
 
-pub fn roads(osm: &OsmData, t: &Terrain, half: [f32; 2], chunks: &mut Chunks) {
-    for r in &osm.roads {
-        if r.tags.get("tunnel").is_some_and(|v| v != "no") {
+fn is_bridge(t: &Tags) -> bool {
+    t.get("bridge").is_some_and(|v| v != "no")
+}
+
+/// Raccorde les tronçons de pont bout à bout (OSM les coupe au moindre changement de tag),
+/// pour que le tablier relie les deux rives et pas deux points au milieu de l'eau.
+fn bridge_chains<'a>(ways: &[&'a Way]) -> Vec<(Vec<P2>, &'a Tags)> {
+    let mut chains: Vec<(Vec<P2>, &Tags)> = ways
+        .iter()
+        .filter(|w| w.pts.len() >= 2)
+        .map(|w| (w.pts.clone(), &w.tags))
+        .collect();
+    let class = |t: &Tags| t.get("highway").cloned();
+    'again: loop {
+        for i in 0..chains.len() {
+            for j in 0..chains.len() {
+                if i == j || class(chains[i].1) != class(chains[j].1) {
+                    continue;
+                }
+                let end = *chains[i].0.last().unwrap();
+                let (first, last) = (chains[j].0[0], *chains[j].0.last().unwrap());
+                let mut other = chains[j].0.clone();
+                // Le bout de i touche un bout de j (j retourné si besoin) ; l'inverse est vu quand i et j sont permutés.
+                if end == last {
+                    other.reverse();
+                } else if end != first {
+                    continue;
+                }
+                let (mut pts, tags) = chains[i].clone();
+                pts.extend(other.into_iter().skip(1));
+                chains[i] = (pts, tags);
+                chains.remove(j);
+                continue 'again;
+            }
+        }
+        return chains;
+    }
+}
+
+/// Dessous du tablier, garde-corps et piles ; `y` donne le dessus du tablier.
+fn bridge_body(
+    pts: &[P2],
+    width: f32,
+    y: Height,
+    t: &Terrain,
+    half: [f32; 2],
+    chunks: &mut Chunks,
+) {
+    const THICK: f32 = 0.9;
+    let (concrete, rail) = (rgb(0x9a9890), rgb(0x85837c));
+    let inside = |p: P2| p[0].abs() <= half[0] && p[1].abs() <= half[1];
+    let hw = width / 2.0;
+    for (i, w) in along(pts, 3.0).windows(2).enumerate() {
+        let ((a, fa), (b, fb)) = (w[0], w[1]);
+        let len = dist(a, b);
+        if len < 0.01 || !inside(a) || !inside(b) {
             continue;
         }
-        let (w, color, side) = road_style(&r.tags);
+        let d = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let n = [-d[1], d[0]];
+        let (ya, yb) = (y(a, fa), y(b, fb));
+        let at = |p: P2, s: f32, h: f32| [p[0] + n[0] * s, h, p[1] + n[1] * s];
+        let m = &mut chunk_at(chunks, a).base;
+        m.quad(
+            [
+                at(a, -hw, ya - THICK),
+                at(b, -hw, yb - THICK),
+                at(b, hw, yb - THICK),
+                at(a, hw, ya - THICK),
+            ],
+            [0., -1., 0.],
+            concrete,
+        );
+        for (s, face) in [(-hw, [-n[0], 0., -n[1]]), (hw, [n[0], 0., n[1]])] {
+            m.quad(
+                [
+                    at(a, s, ya - THICK),
+                    at(b, s, yb - THICK),
+                    at(b, s, yb),
+                    at(a, s, ya),
+                ],
+                face,
+                concrete,
+            );
+            let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+            let top = ya.min(yb);
+            m.boxed(
+                at(mid, s - s.signum() * 0.15, top),
+                [0.3, 1.0 + (ya - yb).abs(), len + 0.3],
+                d[0].atan2(d[1]),
+                rail,
+            );
+        }
+        // Une pile toutes les 4 mailles là où le sol est loin sous le tablier.
+        let g = t.height(a);
+        if i % 4 == 2 && ya - g > 2.0 {
+            let base = g - 0.5;
+            m.boxed(
+                [a[0], base, a[1]],
+                [width * 0.7, ya - THICK - base, 1.2],
+                d[0].atan2(d[1]) + std::f32::consts::FRAC_PI_2,
+                concrete,
+            );
+        }
+    }
+}
+
+pub fn roads(osm: &OsmData, t: &Terrain, half: [f32; 2], chunks: &mut Chunks) {
+    let (bridges, plain): (Vec<&Way>, Vec<&Way>) = osm
+        .roads
+        .iter()
+        .filter(|r| r.tags.get("tunnel").is_none_or(|v| v == "no"))
+        .partition(|r| is_bridge(&r.tags));
+    let mut lines: Vec<(Vec<P2>, &Tags, bool)> = plain
+        .iter()
+        .map(|r| (r.pts.clone(), &r.tags, false))
+        .collect();
+    lines.extend(
+        bridge_chains(&bridges)
+            .into_iter()
+            .map(|(p, t)| (p, t, true)),
+    );
+    for (pts, tags, bridge) in lines {
+        let Some(&last) = pts.last() else { continue };
+        let (w, color, side) = road_style(tags);
         // Les routes larges passent au-dessus des chemins (pas de z-fighting).
         let lift = 0.06 + w * 0.006;
-        ribbon(&r.pts, 0.0, w, lift, rgb(color), t, half, chunks);
+        // Pont : tablier en pente droite entre les deux rives, jamais dans le lit de la rivière.
+        let (h0, h1) = (t.height(pts[0]), t.height(last));
+        let ground = |q: P2, _| t.height(q);
+        let deck = |_: P2, f: f32| h0 + (h1 - h0) * f;
+        let y: Height = if bridge { &deck } else { &ground };
+        ribbon(&pts, 0.0, w, lift, rgb(color), y, half, chunks);
         if side > 0.0 {
             for s in [-1.0, 1.0] {
                 ribbon(
-                    &r.pts,
+                    &pts,
                     s * (w + side) / 2.0,
                     side,
                     lift + 0.05,
                     rgb(0xb9b5ac),
-                    t,
+                    y,
                     half,
                     chunks,
                 );
             }
         }
         if w >= 7.0 {
-            ribbon(
-                &r.pts,
-                0.0,
-                0.15,
-                lift + 0.02,
-                rgb(0xd8d4c4),
-                t,
-                half,
-                chunks,
-            );
+            ribbon(&pts, 0.0, 0.15, lift + 0.02, rgb(0xd8d4c4), y, half, chunks);
+        }
+        if bridge {
+            bridge_body(&pts, w + 2.0 * side, y, t, half, chunks);
         }
     }
+    let water = |q: P2, _| t.height(q);
     for r in &osm.waterways {
         let w = if r.tags.get("waterway").is_some_and(|v| v == "river") {
             10.0
         } else {
             2.5
         };
-        ribbon(&r.pts, 0.0, w, 0.04, rgb(0x5b8fb0), t, half, chunks);
+        ribbon(&r.pts, 0.0, w, 0.04, rgb(0x5b8fb0), &water, half, chunks);
     }
 }
 
@@ -786,5 +922,46 @@ mod tests {
             2
         );
         assert!(c.values().any(|c| !c.base.is_empty()));
+    }
+
+    #[test]
+    fn bridge_deck_spans_the_river() {
+        // Vallée de 10 m de profondeur au milieu ; la route la franchit en pont.
+        let valley = |p: P2| if p[0].abs() < 10.0 { -10.0 } else { 0.0 };
+        let t = Terrain::new([60.0, 20.0], valley);
+        let way = |bridge: bool| {
+            let mut tags = Tags::new();
+            tags.insert("highway".into(), "residential".into());
+            if bridge {
+                tags.insert("bridge".into(), "yes".into());
+            }
+            // Deux tronçons : le raccord est au milieu de l'eau.
+            [
+                Way {
+                    tags: tags.clone(),
+                    pts: vec![[-40.0, 0.0], [0.0, 0.0]],
+                },
+                Way {
+                    tags,
+                    pts: vec![[0.0, 0.0], [40.0, 0.0]],
+                },
+            ]
+        };
+        let road_y = |bridge: bool| {
+            let osm = OsmData {
+                roads: way(bridge).into(),
+                ..Default::default()
+            };
+            let mut c = Chunks::new();
+            roads(&osm, &t, [60.0, 20.0], &mut c);
+            let color = rgb(0x5a5b5f);
+            c.values()
+                .flat_map(|c| c.base.positions.iter().zip(&c.base.colors))
+                .filter(|(p, col)| **col == color && p[0].abs() < 5.0)
+                .map(|(p, _)| p[1])
+                .fold(f32::MAX, f32::min)
+        };
+        assert!(road_y(false) < -5.0);
+        assert!(road_y(true) > -1.0);
     }
 }

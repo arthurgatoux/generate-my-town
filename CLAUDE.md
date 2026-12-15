@@ -13,7 +13,7 @@ App desktop Rust 100 % locale : carte du monde → sélection d'une zone → vil
 - Tests : `cargo test --workspace`
 - Lint : `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings`
 - Pipeline sans UI : `cargo run -p gmt-core --release --example pipeline -- <projet> <sud> <ouest> <nord> <est>`
-- Bundle macOS : `scripts/bundle.sh` (Linux/Windows : copier `gmt-app` + `gmt-mcp` côte à côte ; paquets Linux dans `.github/workflows/ci.yml`)
+- Exécutables 3 OS : workflow `.github/workflows/build.yml` (manuel ou tag `v*`, artefacts). Bundle macOS : `scripts/bundle.sh` (Linux/Windows : copier `gmt-app` + `gmt-mcp` côte à côte ; paquets Linux dans `.github/workflows/ci.yml`)
 
 ## Architecture
 | Crate | Rôle |
@@ -38,6 +38,7 @@ Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<p
 - Licences : OSM ODbL (attribution dans l'UI), Copernicus DEM, IGN Licence Ouverte 2.0, personnage CC0 (Quaternius).
 - Bâtiments : relief en géométrie (pas de textures). Maillages `base` (collision : murs et pans), `detail` (450 m), `fine` (130 m : croisillons, appuis, linteaux), `glow`. Toits à pans par décalage de l'emprise (L, U…), plats si hangar, > 18 m, > 900 m², cour intérieure ou décalage impossible. Rez-de-chaussée calé sur le sol médian.
 - Monuments : volumes OSM `building:part` (Simple 3D Buildings, `parts.rs`), qui remplacent l'emprise s'ils en couvrent la moitié ; tours métalliques en treillis. Un override `height`/`roof` revient au bloc. Sans `building:part` dans OSM, rendu générique.
+- Ponts (`layers.rs`, `roads`) : tronçons `bridge=*` raccordés bout à bout (même `highway`), tablier en pente droite entre les hauteurs du sol aux deux extrémités (jamais le lit de la rivière), dessous, garde-corps et piles (toutes les ~12 m si le sol est à > 2 m). Tout dans `base` ; les colliders (`world.rs`, `spawn_chunk`) couvrent terrain, **routes**, bâtiments, végétation, mobilier : sans la couche routes, on traversait les ponts. Tunnels ignorés. Pas de rails ni de `man_made=bridge`.
 - `sources/osm.query` : si la requête change, les sources sont retéléchargées (cache conservé hors ligne).
 - Monuments sans volumes OSM : Claude envoie des volumes (`model_landmark`, `landmark.rs`), rendus par `parts.rs`, stockés dans `landmarks.json`. Priorité : modèle de Claude > `building:part` > bloc générique.
 - Automatisation : après une génération lancée **depuis l'UI**, `autopilot.rs` lance `claude -p` (sonnet, `--tools ""`, MCP de l'app seulement, outils listés). Témoin `claude_off` = case décochée. Jamais déclenché par un appel MCP (pas de boucle).
@@ -45,6 +46,7 @@ Disque `~/GenerateMyTown/` : `config.toml`, `gmt.sock`, `assets/`, `tiles/`, `<p
 - Architecture : `style.rs` (StylePack par région, par coordonnées, hors ligne) ; `style.json` le remplace. Priorité : `update_building` > tags OSM > style de zone.
 - Enseignes (`signs.rs`) : texte composé par `parley` avec les polices système, rastérisé en rectangles (`fine`). Noms réels des commerces et rues (OSM) ; affiches par pays ou `StylePack.words`.
 - Captures MCP rendues **hors écran** (JPEG 1280×800) : une fenêtre réduite donnait une image noire. L'UI n'y figure pas, les enseignes sont listées dans `nearby_labels`.
+- Interface (egui, toasts, erreurs du cœur affichées) en anglais ; messages MCP destinés à Claude (réponses d'outils, `status: "en cours"`, prompt de `claude -p`) restés en français. Les repères déjà posés gardent leur nom « Repère N » (nouveaux : « Marker N »).
 - Génération : réponse « en cours » après 40 s (les clients MCP abandonnent vers 60 s), suite via `get_project_state`.
 - Assets Blender : `<projet>/blender/{street_lamp,bench,tree}.glb`, sinon `~/GenerateMyTown/assets/`.
 - Visite : `Vehicle` {à pied, voiture, hélico} est un mode du `Player` (V), pas un corps physique : même `walk()` avec un rayon plus grand, conduite arcade sans inertie. Modèles en boîtes (`spawn_vehicles`).
